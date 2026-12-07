@@ -1,27 +1,32 @@
-# Production Dockerfile for Kundan Gold Backend & Frontend Bundle
-FROM node:20-bookworm-slim AS base
+# Production image for the Kundan Gold API + storefront bundle
+FROM node:26-bookworm-slim
 
 WORKDIR /app
 
-# Build toolchain for better-sqlite3 native bindings + CA certs for the RAG model download
+# Toolchain for better-sqlite3 native bindings + CA certs for the local RAG model download
 RUN apt-get update \
   && apt-get install -y --no-install-recommends python3 make g++ ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 
+# Reproducible install from the lockfile (legacy-peer-deps matches CI and Render)
 COPY package*.json ./
-RUN npm install --legacy-peer-deps
+RUN npm ci --legacy-peer-deps
 
 COPY . .
 
-# Build both production bundles (public storefront + isolated admin ERP)
-RUN npm run build:all
+# Public storefront, isolated admin ERP, and the precompiled server bundle
+RUN npm run build:all && npm run build:server
+
+ENV NODE_ENV=production
+ENV PORT=10000
 
 # Persistent data directory for SQLite, uploads and the local RAG cache
-RUN mkdir -p /app/data
+RUN mkdir -p /app/data && chown -R node:node /app
+USER node
 
 EXPOSE 10000
 
-ENV NODE_ENV=production
+HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||10000)+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
-# PORT is supplied by the host (Render injects it); server.ts defaults to 3000 otherwise.
-CMD ["npx", "tsx", "server.ts"]
+CMD ["node", "server.js"]
