@@ -67,6 +67,19 @@ services:
         value: kundan_desk
       - key: ADMIN_STAFF_PASSWORD
         sync: false
+      # Optional phone alerts: every booking, appointment and cart reservation is
+      # pushed to this number once the Twilio values below are filled in.
+      # Leave the Twilio keys empty and nothing is sent (current behaviour).
+      - key: ADMIN_ALERT_PHONE
+        value: +918097151843
+      - key: TWILIO_ACCOUNT_SID
+        sync: false
+      - key: TWILIO_AUTH_TOKEN
+        sync: false
+      - key: TWILIO_WHATSAPP_FROM
+        sync: false
+      - key: TWILIO_SMS_FROM
+        sync: false
       # STOREFRONT_ORIGINS is optional: the server falls back to RENDER_EXTERNAL_URL.
       # Set it only when the storefront is served from a custom domain.
 
