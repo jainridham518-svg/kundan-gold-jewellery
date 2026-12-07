@@ -9,6 +9,74 @@ let embeddingModelError: string | null = null;
 
 const EMBEDDING_MODEL_ID = 'Xenova/all-MiniLM-L6-v2';
 
+// ---------------------------------------------------------------------------
+// In-memory chunk index
+// ---------------------------------------------------------------------------
+// Chat is unauthenticated, so re-reading and re-parsing every chunk row per
+// request was a cheap amplification vector. The index is built once and only
+// invalidated when documents change.
+export interface CachedChunk {
+  id: string;
+  doc_id: string;
+  heading: string;
+  content: string;
+  embedding: number[] | null;
+  tokens: string[];
+  title: string;
+}
+
+let kbCacheVersion = 0;
+let chunkCache: { version: number; rows: CachedChunk[] } | null = null;
+
+export function invalidateKbCache() {
+  kbCacheVersion += 1;
+  chunkCache = null;
+}
+
+function parseJsonArray<T>(raw: string | null): T[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as T[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function getActiveChunks(): CachedChunk[] {
+  if (chunkCache && chunkCache.version === kbCacheVersion) return chunkCache.rows;
+
+  const rows = db
+    .prepare(
+      `SELECT c.id, c.doc_id, c.heading, c.content, c.embedding_json, c.tokens_json, d.title
+       FROM kb_chunks c
+       JOIN kb_documents d ON d.id = c.doc_id
+       WHERE d.is_active = 1`
+    )
+    .all() as Array<{
+    id: string;
+    doc_id: string;
+    heading: string;
+    content: string;
+    embedding_json: string | null;
+    tokens_json: string | null;
+    title: string;
+  }>;
+
+  const mapped: CachedChunk[] = rows.map((r) => ({
+    id: r.id,
+    doc_id: r.doc_id,
+    heading: r.heading,
+    content: r.content,
+    embedding: parseJsonArray<number>(r.embedding_json),
+    tokens: parseJsonArray<string>(r.tokens_json),
+    title: r.title,
+  }));
+
+  chunkCache = { version: kbCacheVersion, rows: mapped };
+  return mapped;
+}
+
 // Synonym expansion map for Indian jewellery & Marathi/Hindi-English ("Hinglish") queries
 const SYNONYM_MAP: Record<string, string[]> = {
   sona: ['gold'],
@@ -259,6 +327,7 @@ export async function indexKnowledgeDocument(params: {
   });
 
   tx();
+  invalidateKbCache();
   return { docId, chunkCount: chunks.length, modelUsed: modelLabel };
 }
 
@@ -278,6 +347,7 @@ export async function reindexAllKnowledgeDocuments(): Promise<{ docs: number; ch
     totalChunks += res.chunkCount;
     lastModel = res.modelUsed;
   }
+  invalidateKbCache();
   return { docs: docs.length, chunks: totalChunks, model: lastModel };
 }
 

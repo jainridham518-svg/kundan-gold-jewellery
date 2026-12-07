@@ -48,6 +48,17 @@ services:
           envVarKey: RENDER_EXTERNAL_URL
       - key: SESSION_SECRET
         generateValue: true
+      # Render terminates TLS in front of the service: trust exactly one hop so
+      # req.ip is the real client, never a client-supplied X-Forwarded-For.
+      - key: TRUST_PROXY_HOPS
+        value: 1
+      # Shared header the admin service injects on its /api proxy hop. Direct
+      # hits on the public API cannot reach /api/admin/* without it.
+      - key: ADMIN_GATEWAY_SECRET
+        fromService:
+          type: web
+          name: kundan-gold-admin
+          envVarKey: ADMIN_GATEWAY_SECRET
       - key: ADMIN_OWNER_USERNAME
         value: kundan_owner
       - key: ADMIN_OWNER_PASSWORD
@@ -82,6 +93,10 @@ services:
           type: web
           name: kundan-gold
           envVarKey: RENDER_EXTERNAL_URL
+      - key: TRUST_PROXY_HOPS
+        value: 1
+      - key: ADMIN_GATEWAY_SECRET
+        generateValue: true
 
 # ---------------------------------------------------------------------------
 # Optional: make data permanent (requires a paid instance, ~$7/month).

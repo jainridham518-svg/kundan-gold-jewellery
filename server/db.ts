@@ -170,6 +170,8 @@ export function initDatabase() {
       target_id TEXT,
       ip_address TEXT,
       details_json TEXT,
+      prev_hash TEXT,
+      row_hash TEXT,
       created_at TEXT NOT NULL
     );
 
@@ -243,6 +245,10 @@ export function initDatabase() {
   ensureColumn('admin_sessions', 'ip_address', 'TEXT');
   ensureColumn('admin_sessions', 'user_agent_hash', 'TEXT');
 
+  // Tamper-evident audit chain (hash of previous row + this row's content).
+  ensureColumn('audit_logs', 'prev_hash', 'TEXT');
+  ensureColumn('audit_logs', 'row_hash', 'TEXT');
+
   // Remove legacy insecure hardcoded 'admin' / 'kundan@2026' user if present
   const legacyAdmin = db
     .prepare('SELECT username, password_hash FROM admin_users WHERE username = ?')
@@ -259,7 +265,10 @@ export function initDatabase() {
   const generatedCredentials: Record<string, { username: string; password: string; role: string }> = {};
 
   if (!ownerRow) {
-    const ownerUsername = process.env.ADMIN_OWNER_USERNAME || 'kundan_owner';
+    // Randomised default username: the well-known 'kundan_owner' label is no
+    // longer a standing half of the credentials. Set ADMIN_OWNER_USERNAME to pin it.
+    const ownerUsername =
+      process.env.ADMIN_OWNER_USERNAME || `kundan_owner_${crypto.randomBytes(3).toString('hex')}`;
     const ownerPassword = process.env.ADMIN_OWNER_PASSWORD || generateStrongPassword(18);
     const hash = bcrypt.hashSync(ownerPassword, 12);
     db.prepare(`
@@ -270,7 +279,8 @@ export function initDatabase() {
   }
 
   if (!staffRow) {
-    const staffUsername = process.env.ADMIN_STAFF_USERNAME || 'kundan_desk';
+    const staffUsername =
+      process.env.ADMIN_STAFF_USERNAME || `kundan_desk_${crypto.randomBytes(3).toString('hex')}`;
     const staffPassword = process.env.ADMIN_STAFF_PASSWORD || generateStrongPassword(16);
     const hash = bcrypt.hashSync(staffPassword, 12);
     db.prepare(`
@@ -306,6 +316,16 @@ export function initDatabase() {
   }
 }
 
+function auditHmacKey(): string {
+  const provided = (process.env.SESSION_SECRET || '').trim();
+  return provided.length >= 32 ? provided : 'kundan-gold-dev-audit-key';
+}
+
+/**
+ * Append an audit row and link it to the previous row with an HMAC. Rewriting
+ * or deleting a historical row breaks the chain, so the log is tamper-evident
+ * rather than merely append-only by convention.
+ */
 export function logAuditEvent(params: {
   actor: string;
   role?: string | null;
@@ -316,9 +336,27 @@ export function logAuditEvent(params: {
   details?: Record<string, unknown> | null;
 }) {
   try {
+    const createdAt = new Date().toISOString();
+    const previous = db
+      .prepare('SELECT row_hash FROM audit_logs ORDER BY id DESC LIMIT 1')
+      .get() as { row_hash: string | null } | undefined;
+    const prevHash = previous?.row_hash || 'GENESIS';
+    const payload = JSON.stringify([
+      prevHash,
+      params.actor,
+      params.role || null,
+      params.action,
+      params.targetType || null,
+      params.targetId || null,
+      params.ipAddress || null,
+      params.details || null,
+      createdAt,
+    ]);
+    const rowHash = crypto.createHmac('sha256', auditHmacKey()).update(payload).digest('hex');
+
     db.prepare(`
-      INSERT INTO audit_logs (actor, role, action, target_type, target_id, ip_address, details_json, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO audit_logs (actor, role, action, target_type, target_id, ip_address, details_json, prev_hash, row_hash, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       params.actor,
       params.role || null,
@@ -327,9 +365,26 @@ export function logAuditEvent(params: {
       params.targetId || null,
       params.ipAddress || null,
       params.details ? JSON.stringify(params.details) : null,
-      new Date().toISOString()
+      prevHash,
+      rowHash,
+      createdAt
     );
   } catch (err) {
     console.error('[Audit] Failed to write audit log:', err);
+  }
+}
+
+/**
+ * Warns when a hosted deployment has no persistent data mount. With
+ * REQUIRE_PERSISTENT_DATA=true the process refuses to start instead.
+ */
+export function checkPersistenceConfig() {
+  const onHost = Boolean(process.env.RENDER || process.env.RAILWAY_ENVIRONMENT || process.env.FLY_APP_NAME);
+  const persistent = process.env.DATA_DIR_PERSISTENT === 'true';
+  if (onHost && !persistent) {
+    const message =
+      '[Storage] data/ is on the ephemeral container filesystem: SQLite, uploads and audit history reset on every deploy or restart. Mount a persistent disk and set DATA_DIR_PERSISTENT=true.';
+    if (process.env.REQUIRE_PERSISTENT_DATA === 'true') throw new Error(message);
+    console.warn(message);
   }
 }

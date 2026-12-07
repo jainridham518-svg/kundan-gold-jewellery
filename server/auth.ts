@@ -1,5 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import bcrypt from 'bcryptjs';
 import * as OTPAuth from 'otpauth';
 import QRCode from 'qrcode';
@@ -8,7 +10,10 @@ import { db, logAuditEvent } from './db.ts';
 export const SESSION_COOKIE_NAME = 'kg_admin_sid';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
 const MAX_FAILED_LOGIN_ATTEMPTS = 5;
-const LOCKOUT_DURATION_MS = 15 * 60 * 1000; // 15 minutes
+const LOCKOUT_DURATION_MS = 15 * 60 * 1000;
+// Per (ip, username) ceiling. Deliberately high: it throttles one attacker
+// identity without ever hard-locking a real account for everybody else.
+const MAX_FAILURES_PER_IDENTITY = 50;
 
 export interface AdminUserSession {
   username: string;
@@ -22,56 +27,182 @@ export interface AuthenticatedRequest extends Request {
   adminUser?: AdminUserSession;
 }
 
-export function getClientIp(req: Request): string {
-  const forwarded = req.headers['x-forwarded-for'];
-  if (typeof forwarded === 'string' && forwarded.length > 0) {
-    return forwarded.split(',')[0].trim();
+// ---------------------------------------------------------------------------
+// Secrets (fail closed in production)
+// ---------------------------------------------------------------------------
+let cachedSecret: string | null = null;
+
+function readDevSecret(): string {
+  const dir = path.resolve(process.cwd(), 'data');
+  const file = path.join(dir, '.dev-session-secret');
+  try {
+    if (fs.existsSync(file)) {
+      const existing = fs.readFileSync(file, 'utf8').trim();
+      if (existing.length >= 32) return existing;
+    }
+    fs.mkdirSync(dir, { recursive: true });
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(file, generated, { mode: 0o600 });
+    return generated;
+  } catch {
+    return crypto.randomBytes(32).toString('hex');
   }
-  return req.ip || req.socket.remoteAddress || 'unknown';
+}
+
+/**
+ * A missing or short SESSION_SECRET is fatal in production: without it the
+ * session tokens, TOTP secrets and audit chain cannot be protected, and a
+ * per-process random fallback would silently invalidate sessions on restart.
+ */
+export function getSessionSecret(): string {
+  if (cachedSecret) return cachedSecret;
+  const provided = (process.env.SESSION_SECRET || '').trim();
+  if (provided.length >= 32) {
+    cachedSecret = provided;
+    return cachedSecret;
+  }
+  if (process.env.NODE_ENV === 'production' && process.env.ALLOW_INSECURE_DEV_SECRET !== 'true') {
+    throw new Error(
+      'SESSION_SECRET must be set to at least 32 characters in production. Refusing to start with a weak session secret.'
+    );
+  }
+  cachedSecret = readDevSecret();
+  return cachedSecret;
+}
+
+export function assertRuntimeSecrets() {
+  getSessionSecret();
+}
+
+function encryptionKey(): Buffer {
+  return crypto.createHash('sha256').update(getSessionSecret()).digest();
+}
+
+/** AES-256-GCM at rest for TOTP secrets. Plaintext values are still readable for migration. */
+export function encryptSecret(plain: string): string {
+  if (!plain) return '';
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', encryptionKey(), iv);
+  const ciphertext = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+  return `enc:v1:${iv.toString('base64url')}:${cipher.getAuthTag().toString('base64url')}:${ciphertext.toString('base64url')}`;
+}
+
+export function decryptSecret(stored: string): string {
+  if (!stored) return '';
+  if (!stored.startsWith('enc:v1:')) return stored; // pre-migration plaintext
+  try {
+    const parts = stored.split(':');
+    if (parts.length !== 5) return '';
+    const iv = Buffer.from(parts[2], 'base64url');
+    const tag = Buffer.from(parts[3], 'base64url');
+    const ciphertext = Buffer.from(parts[4], 'base64url');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', encryptionKey(), iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+  } catch {
+    return '';
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Identity helpers
+// ---------------------------------------------------------------------------
+/**
+ * Express resolves req.ip from the socket, honouring `trust proxy` when the
+ * deployment declares its proxy hops. `X-Forwarded-For` is never read directly,
+ * because the left-most entry is attacker-controlled on a direct connection.
+ */
+export function getClientIp(req: Request): string {
+  const raw = req.ip || req.socket.remoteAddress || 'unknown';
+  return String(raw).replace(/^::ffff:/, '');
 }
 
 function hashUserAgent(ua: string | undefined): string {
   return crypto.createHash('sha256').update(ua || 'unknown').digest('hex').slice(0, 24);
 }
 
-/**
- * Persistent SQLite-backed rate limiter (survives restarts)
- */
-export function checkPersistentRateLimit(
+export function hashSessionToken(token: string): string {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+function safeEqual(a: string, b: string): boolean {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length || bufA.length === 0) return false;
+  try {
+    return crypto.timingSafeEqual(bufA, bufB);
+  } catch {
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Persistent SQLite-backed rate limiting
+// ---------------------------------------------------------------------------
+interface RateRow {
+  key: string;
+  count: number;
+  first_attempt: number;
+  locked_until: number;
+}
+
+function readRateRow(key: string): RateRow | undefined {
+  return db
+    .prepare('SELECT key, count, first_attempt, locked_until FROM auth_rate_limits WHERE key = ?')
+    .get(key) as RateRow | undefined;
+}
+
+/** Check without consuming an attempt. */
+export function peekPersistentRateLimit(
   key: string,
   maxAttempts: number,
   windowMs: number
 ): { allowed: boolean; retryAfterSec: number } {
   const now = Date.now();
-  const row = db
-    .prepare('SELECT key, count, first_attempt, locked_until FROM auth_rate_limits WHERE key = ?')
-    .get(key) as { key: string; count: number; first_attempt: number; locked_until: number } | undefined;
-
-  if (row && row.locked_until > now) {
+  const row = readRateRow(key);
+  if (!row) return { allowed: true, retryAfterSec: 0 };
+  if (row.locked_until > now) {
     return { allowed: false, retryAfterSec: Math.ceil((row.locked_until - now) / 1000) };
   }
+  if (now - row.first_attempt > windowMs) return { allowed: true, retryAfterSec: 0 };
+  if (row.count >= maxAttempts) {
+    return { allowed: false, retryAfterSec: Math.ceil((row.first_attempt + windowMs - now) / 1000) };
+  }
+  return { allowed: true, retryAfterSec: 0 };
+}
 
+/** Record one attempt and lock the key once the ceiling is reached. */
+export function bumpPersistentRateLimit(key: string, maxAttempts: number, windowMs: number): number {
+  const now = Date.now();
+  const row = readRateRow(key);
   if (!row || now - row.first_attempt > windowMs) {
     db.prepare(`
       INSERT INTO auth_rate_limits (key, count, first_attempt, locked_until)
       VALUES (?, 1, ?, 0)
       ON CONFLICT(key) DO UPDATE SET count = 1, first_attempt = excluded.first_attempt, locked_until = 0
     `).run(key, now);
-    return { allowed: true, retryAfterSec: 0 };
+    return 1;
   }
+  const next = row.count + 1;
+  const lockedUntil = next >= maxAttempts ? now + windowMs : 0;
+  db.prepare('UPDATE auth_rate_limits SET count = ?, locked_until = ? WHERE key = ?').run(
+    next,
+    lockedUntil,
+    key
+  );
+  return next;
+}
 
-  const nextCount = row.count + 1;
-  if (nextCount > maxAttempts) {
-    const lockedUntil = now + windowMs;
-    db.prepare('UPDATE auth_rate_limits SET count = ?, locked_until = ? WHERE key = ?').run(
-      nextCount,
-      lockedUntil,
-      key
-    );
-    return { allowed: false, retryAfterSec: Math.ceil(windowMs / 1000) };
-  }
-
-  db.prepare('UPDATE auth_rate_limits SET count = ? WHERE key = ?').run(nextCount, key);
+/** Check-and-consume helper used by public write endpoints. */
+export function checkPersistentRateLimit(
+  key: string,
+  maxAttempts: number,
+  windowMs: number
+): { allowed: boolean; retryAfterSec: number } {
+  const peek = peekPersistentRateLimit(key, maxAttempts, windowMs);
+  if (!peek.allowed) return peek;
+  bumpPersistentRateLimit(key, maxAttempts, windowMs);
   return { allowed: true, retryAfterSec: 0 };
 }
 
@@ -79,11 +210,9 @@ export function clearRateLimit(key: string) {
   db.prepare('DELETE FROM auth_rate_limits WHERE key = ?').run(key);
 }
 
-/**
- * Hosts such as Render can inject a bare hostname (e.g. "kundan-gold.onrender.com")
- * when one service references another. Normalise every entry into a full origin so
- * allowlist comparisons against the browser's Origin header match exactly.
- */
+// ---------------------------------------------------------------------------
+// Origin / gateway isolation
+// ---------------------------------------------------------------------------
 function normalizeOrigin(entry: string): string {
   const value = entry.trim();
   if (!value) return '';
@@ -100,22 +229,14 @@ function parseOrigins(raw: string): string[] {
     .filter(Boolean);
 }
 
-/**
- * Origin allowlist for Admin Portal isolation.
- * In production, ADMIN_ORIGINS must explicitly match the isolated Admin Portal origin(s).
- */
 export function getAllowedAdminOrigins(): string[] {
   const envOrigins = process.env.ADMIN_ORIGINS || process.env.ADMIN_ORIGIN || '';
   const list = parseOrigins(envOrigins);
-
   if (list.length > 0) return list;
 
-  // Hosted platforms expose the service's own public origin. On the isolated Admin
-  // service that origin IS the admin origin, so trust it when ADMIN_ORIGINS is unset.
   const platformOrigin = normalizeOrigin(process.env.RENDER_EXTERNAL_URL || '');
   if (platformOrigin) return [platformOrigin];
 
-  // Local development defaults: separate Admin port (3001 / 5174)
   return [
     'http://localhost:3001',
     'http://127.0.0.1:3001',
@@ -127,10 +248,8 @@ export function getAllowedAdminOrigins(): string[] {
 export function getAllowedStorefrontOrigins(): string[] {
   const envOrigins = process.env.STOREFRONT_ORIGINS || process.env.STOREFRONT_ORIGIN || '';
   const list = parseOrigins(envOrigins);
-
   if (list.length > 0) return list;
 
-  // Hosted platforms expose the service's own public origin; trust it for the storefront.
   const platformOrigin = normalizeOrigin(process.env.RENDER_EXTERNAL_URL || '');
   if (platformOrigin) return [platformOrigin];
 
@@ -142,31 +261,109 @@ export function getAllowedStorefrontOrigins(): string[] {
   ];
 }
 
+export interface OriginCheckResult {
+  allowed: boolean;
+  reason?: string;
+}
+
 /**
- * Middleware: Blocks requests to /api/admin/* if an Origin header is present
- * from an untrusted origin (e.g. from the public Customer Storefront origin).
+ * Decides whether a browser request may call the admin API.
+ *
+ * - `Sec-Fetch-Site: cross-site` is always rejected.
+ * - A present Origin must be in the admin allowlist.
+ * - A browser request with no Origin must still carry `Sec-Fetch-Site`
+ *   (same-origin / same-site / none); a request with neither header is not a
+ *   browser navigation/fetch and is refused unless explicitly allowed.
  */
-export function enforceAdminOrigin(req: Request, res: Response, next: NextFunction) {
+export function evaluateAdminOrigin(req: Request): OriginCheckResult {
+  const fetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
   const origin = req.headers.origin;
+
+  if (fetchSite === 'cross-site') return { allowed: false, reason: 'cross-site fetch' };
+
   if (origin) {
     const allowed = getAllowedAdminOrigins();
-    if (!allowed.includes(origin)) {
-      logAuditEvent({
-        actor: 'anonymous',
-        action: 'ADMIN_ORIGIN_BLOCKED',
-        ipAddress: getClientIp(req),
-        details: { origin, path: req.path },
-      });
-      return res.status(403).json({
-        error: 'Forbidden: Admin API access is restricted to the isolated Admin origin.',
-      });
-    }
+    if (!allowed.includes(origin)) return { allowed: false, reason: `untrusted origin ${origin}` };
+    return { allowed: true };
+  }
+
+  if (fetchSite) return { allowed: true };
+
+  // No browser metadata at all (curl, scripts). Only opt-in tooling may pass.
+  if (process.env.ALLOW_NON_BROWSER_ADMIN === 'true') return { allowed: true };
+  return { allowed: false, reason: 'missing Origin and Sec-Fetch-Site' };
+}
+
+export function enforceAdminOrigin(req: Request, res: Response, next: NextFunction) {
+  const result = evaluateAdminOrigin(req);
+  if (!result.allowed) {
+    logAuditEvent({
+      actor: 'anonymous',
+      action: 'ADMIN_ORIGIN_BLOCKED',
+      ipAddress: getClientIp(req),
+      details: { origin: req.headers.origin || null, path: req.path, reason: result.reason },
+    });
+    return res.status(403).json({
+      error: 'Forbidden: Admin API access is restricted to the isolated Admin origin.',
+    });
   }
   next();
 }
 
+/**
+ * Optional defence in depth: when ADMIN_GATEWAY_SECRET is configured, admin
+ * endpoints only answer requests that arrive through the admin service proxy,
+ * which injects the shared header. Direct hits on the public API fail closed.
+ */
+export function enforceAdminGateway(req: Request, res: Response, next: NextFunction) {
+  const expected = (process.env.ADMIN_GATEWAY_SECRET || '').trim();
+  if (!expected) return next();
+  const provided = String(req.headers['x-kg-admin-gateway'] || '');
+  if (!safeEqual(provided, expected)) {
+    logAuditEvent({
+      actor: 'anonymous',
+      action: 'ADMIN_GATEWAY_BLOCKED',
+      ipAddress: getClientIp(req),
+      details: { path: req.path },
+    });
+    return res.status(403).json({ error: 'Forbidden: Admin API is not reachable on this path.' });
+  }
+  next();
+}
+
+/**
+ * Public write endpoints must be same-origin JSON. This blocks classic
+ * cross-site form posts (which are always urlencoded/multipart) and any
+ * browser request flagged cross-site.
+ */
+export function enforcePublicOrigin(req: Request, res: Response, next: NextFunction) {
+  const fetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+  if (fetchSite === 'cross-site') {
+    return res.status(403).json({ error: 'Forbidden: cross-site request blocked.' });
+  }
+
+  const origin = req.headers.origin;
+  if (origin) {
+    const allowed = [...getAllowedStorefrontOrigins(), ...getAllowedAdminOrigins()];
+    if (!allowed.includes(origin)) {
+      return res.status(403).json({ error: 'Forbidden: untrusted origin.' });
+    }
+  }
+
+  const contentType = String(req.headers['content-type'] || '').toLowerCase();
+  if (!contentType.startsWith('application/json')) {
+    return res.status(415).json({ error: 'Content-Type must be application/json.' });
+  }
+
+  next();
+}
+
+// ---------------------------------------------------------------------------
+// Session cookies
+// ---------------------------------------------------------------------------
 export function setSessionCookie(res: Response, token: string, req: Request) {
-  const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https' || process.env.NODE_ENV === 'production';
+  const isHttps =
+    req.secure || req.headers['x-forwarded-proto'] === 'https' || process.env.NODE_ENV === 'production';
   const origin = req.headers.origin || '';
   const isCrossOriginHttps = isHttps && !origin.includes('localhost') && !origin.includes('127.0.0.1');
 
@@ -180,7 +377,8 @@ export function setSessionCookie(res: Response, token: string, req: Request) {
 }
 
 export function clearSessionCookie(res: Response, req: Request) {
-  const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https' || process.env.NODE_ENV === 'production';
+  const isHttps =
+    req.secure || req.headers['x-forwarded-proto'] === 'https' || process.env.NODE_ENV === 'production';
   const origin = req.headers.origin || '';
   const isCrossOriginHttps = isHttps && !origin.includes('localhost') && !origin.includes('127.0.0.1');
 
@@ -192,18 +390,23 @@ export function clearSessionCookie(res: Response, req: Request) {
   });
 }
 
+// ---------------------------------------------------------------------------
+// Authentication middleware
+// ---------------------------------------------------------------------------
 export function requireAdminAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
-  const cookieToken = req.cookies?.[SESSION_COOKIE_NAME];
-  const authHeader = req.headers.authorization;
-  const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.substring(7).trim() : '';
-  const token = (cookieToken || bearerToken || '').trim();
+  const cookieToken = String(req.cookies?.[SESSION_COOKIE_NAME] || '');
+  let token = cookieToken;
 
-  if (!token || token.length < 32) {
-    return res.status(401).json({
-      error: 'Unauthorized: Valid authenticated session required.',
-    });
+  if (!token && process.env.ALLOW_BEARER_AUTH === 'true') {
+    const authHeader = req.headers.authorization;
+    if (authHeader?.startsWith('Bearer ')) token = authHeader.substring(7).trim();
   }
 
+  if (!token || token.length < 32) {
+    return res.status(401).json({ error: 'Unauthorized: Valid authenticated session required.' });
+  }
+
+  const tokenHash = hashSessionToken(token);
   const session = db
     .prepare(
       `SELECT s.token, s.username, s.role, s.csrf_token, s.expires_at, s.user_agent_hash,
@@ -212,7 +415,7 @@ export function requireAdminAuth(req: AuthenticatedRequest, res: Response, next:
        JOIN admin_users u ON u.username = s.username
        WHERE s.token = ?`
     )
-    .get(token) as
+    .get(tokenHash) as
     | {
         token: string;
         username: string;
@@ -231,14 +434,13 @@ export function requireAdminAuth(req: AuthenticatedRequest, res: Response, next:
   }
 
   if (Date.now() > session.expires_at) {
-    db.prepare('DELETE FROM admin_sessions WHERE token = ?').run(token);
+    db.prepare('DELETE FROM admin_sessions WHERE token = ?').run(tokenHash);
     return res.status(401).json({ error: 'Unauthorized: Session expired. Please sign in again.' });
   }
 
-  // Bind session to User-Agent fingerprint when cookie auth is used
   const incomingUaHash = hashUserAgent(req.headers['user-agent']);
   if (session.user_agent_hash && session.user_agent_hash !== incomingUaHash) {
-    db.prepare('DELETE FROM admin_sessions WHERE token = ?').run(token);
+    db.prepare('DELETE FROM admin_sessions WHERE token = ?').run(tokenHash);
     logAuditEvent({
       actor: session.username,
       role: session.role,
@@ -248,11 +450,12 @@ export function requireAdminAuth(req: AuthenticatedRequest, res: Response, next:
     return res.status(401).json({ error: 'Unauthorized: Session invalidated due to client fingerprint mismatch.' });
   }
 
-  // Enforce CSRF double-submit header on all state-changing requests when using cookie auth
+  // CSRF double-submit is required for every state-changing call, whichever
+  // credential carried the request.
   const isMutating = !['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase());
-  if (isMutating && cookieToken) {
-    const csrfHeader = (req.headers['x-csrf-token'] as string | undefined) || '';
-    if (!csrfHeader || !crypto.timingSafeEqual(Buffer.from(csrfHeader), Buffer.from(session.csrf_token))) {
+  if (isMutating) {
+    const csrfHeader = String(req.headers['x-csrf-token'] || '');
+    if (!safeEqual(csrfHeader, session.csrf_token)) {
       return res.status(403).json({ error: 'Forbidden: Missing or invalid CSRF token.' });
     }
   }
@@ -282,6 +485,9 @@ export function requireOwnerRole(req: AuthenticatedRequest, res: Response, next:
   next();
 }
 
+// ---------------------------------------------------------------------------
+// Sessions
+// ---------------------------------------------------------------------------
 export function createAdminSession(
   username: string,
   role: 'owner' | 'staff',
@@ -295,20 +501,43 @@ export function createAdminSession(
   db.prepare(`
     INSERT INTO admin_sessions (token, username, role, csrf_token, ip_address, user_agent_hash, created_at, expires_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(token, username, role, csrfToken, getClientIp(req), hashUserAgent(req.headers['user-agent']), now, expiresAt);
+  `).run(
+    hashSessionToken(token),
+    username,
+    role,
+    csrfToken,
+    getClientIp(req),
+    hashUserAgent(req.headers['user-agent']),
+    now,
+    expiresAt
+  );
 
   return { token, csrfToken, expiresAt };
 }
 
+/** Revoke every session for a user, optionally keeping the current one. */
+export function revokeUserSessions(username: string, exceptRawToken?: string) {
+  if (exceptRawToken) {
+    db.prepare('DELETE FROM admin_sessions WHERE username = ? AND token <> ?').run(
+      username,
+      hashSessionToken(exceptRawToken)
+    );
+  } else {
+    db.prepare('DELETE FROM admin_sessions WHERE username = ?').run(username);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Short-lived 2FA challenge token
+// ---------------------------------------------------------------------------
 export function createShortLivedChallengeToken(username: string): string {
   const payload = {
     u: username,
-    exp: Date.now() + 5 * 60 * 1000, // 5 min TOTP challenge window
+    exp: Date.now() + 5 * 60 * 1000,
     nonce: crypto.randomBytes(12).toString('hex'),
   };
-  const secret = process.env.SESSION_SECRET || getOrCreateRuntimeSecret();
   const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
-  const sig = crypto.createHmac('sha256', secret).update(encoded).digest('base64url');
+  const sig = crypto.createHmac('sha256', getSessionSecret()).update(encoded).digest('base64url');
   return `${encoded}.${sig}`;
 }
 
@@ -316,9 +545,8 @@ export function verifyShortLivedChallengeToken(token: string): string | null {
   try {
     const [encoded, sig] = token.split('.');
     if (!encoded || !sig) return null;
-    const secret = process.env.SESSION_SECRET || getOrCreateRuntimeSecret();
-    const expectedSig = crypto.createHmac('sha256', secret).update(encoded).digest('base64url');
-    if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expectedSig))) return null;
+    const expectedSig = crypto.createHmac('sha256', getSessionSecret()).update(encoded).digest('base64url');
+    if (!safeEqual(sig, expectedSig)) return null;
     const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
     if (!parsed.u || !parsed.exp || Date.now() > parsed.exp) return null;
     return parsed.u;
@@ -327,14 +555,9 @@ export function verifyShortLivedChallengeToken(token: string): string | null {
   }
 }
 
-let runtimeSecret: string | null = null;
-function getOrCreateRuntimeSecret(): string {
-  if (!runtimeSecret) {
-    runtimeSecret = crypto.randomBytes(32).toString('hex');
-  }
-  return runtimeSecret;
-}
-
+// ---------------------------------------------------------------------------
+// TOTP
+// ---------------------------------------------------------------------------
 export async function generateTotpSetup(username: string): Promise<{
   secret: string;
   otpauthUri: string;
@@ -381,25 +604,35 @@ export function generateRecoveryCodes(): { plain: string[]; hashed: string[] } {
   const plain: string[] = [];
   const hashed: string[] = [];
   for (let i = 0; i < 6; i++) {
-    const raw = `${crypto.randomBytes(2).toString('hex').toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+    const raw = `${crypto.randomBytes(2).toString('hex').toUpperCase()}-${crypto
+      .randomBytes(2)
+      .toString('hex')
+      .toUpperCase()}`;
     plain.push(raw);
     hashed.push(bcrypt.hashSync(raw, 10));
   }
   return { plain, hashed };
 }
 
-export function recordFailedLoginAttempt(username: string) {
+// ---------------------------------------------------------------------------
+// Login failure handling: progressive delay, never a global hard lockout
+// ---------------------------------------------------------------------------
+export function recordFailedLoginAttempt(username: string): number {
   const user = db
     .prepare('SELECT failed_attempts FROM admin_users WHERE username = ?')
     .get(username) as { failed_attempts: number } | undefined;
-  if (!user) return;
+  if (!user) return 0;
   const next = (user.failed_attempts || 0) + 1;
-  const lockedUntil = next >= MAX_FAILED_LOGIN_ATTEMPTS ? Date.now() + LOCKOUT_DURATION_MS : 0;
-  db.prepare('UPDATE admin_users SET failed_attempts = ?, locked_until = ? WHERE username = ?').run(
-    next,
-    lockedUntil,
-    username
-  );
+  // locked_until is intentionally left untouched: an unauthenticated attacker
+  // must never be able to lock the real owner out of the ERP.
+  db.prepare('UPDATE admin_users SET failed_attempts = ? WHERE username = ?').run(next, username);
+  return next;
+}
+
+/** Delay applied before answering a failed password/TOTP attempt. */
+export function loginBackoffMs(attempts: number): number {
+  if (attempts <= 1) return 0;
+  return Math.min(2000, 150 * 2 ** Math.min(attempts - 1, 4));
 }
 
 export function resetLoginFailures(username: string) {
@@ -408,3 +641,5 @@ export function resetLoginFailures(username: string) {
     username
   );
 }
+
+export { MAX_FAILED_LOGIN_ATTEMPTS, MAX_FAILURES_PER_IDENTITY, LOCKOUT_DURATION_MS };

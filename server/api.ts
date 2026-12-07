@@ -1,26 +1,36 @@
-import { Router, Request, Response } from 'express';
+import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import crypto from 'crypto';
 import path from 'path';
 import fs from 'fs';
 import bcrypt from 'bcryptjs';
 import multer from 'multer';
+import sharp from 'sharp';
 import { db, UPLOADS_DIR, logAuditEvent } from './db.ts';
 import {
   AuthenticatedRequest,
+  bumpPersistentRateLimit,
   checkPersistentRateLimit,
   clearRateLimit,
   clearSessionCookie,
   createAdminSession,
   createShortLivedChallengeToken,
+  decryptSecret,
+  encryptSecret,
+  enforceAdminGateway,
   enforceAdminOrigin,
+  enforcePublicOrigin,
   generateRecoveryCodes,
   generateTotpSetup,
   getClientIp,
+  hashSessionToken,
+  loginBackoffMs,
+  peekPersistentRateLimit,
   recordFailedLoginAttempt,
   requireAdminAuth,
   requireOwnerRole,
   resetLoginFailures,
+  revokeUserSessions,
   SESSION_COOKIE_NAME,
   setSessionCookie,
   verifyShortLivedChallengeToken,
@@ -35,6 +45,22 @@ import {
 } from './rag.ts';
 
 export const apiRouter = Router();
+
+// Admin responses contain customer PII and session-adjacent data: never cache them.
+function adminNoStore(_req: Request, res: Response, next: NextFunction) {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Pragma', 'no-cache');
+  next();
+}
+
+// Constant-cost comparison for unknown usernames so login timing does not leak
+// whether an account exists.
+const DUMMY_PASSWORD_HASH = bcrypt.hashSync('kundan-gold-dummy-password', 12);
+const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Unauthenticated chat is CPU-bound; bound how many run at once.
+let activeChats = 0;
+const MAX_CONCURRENT_CHATS = Math.max(1, Number(process.env.MAX_CONCURRENT_CHATS || 2));
 
 // ==========================================
 // Helper: Magic-byte verification for uploaded images
@@ -108,7 +134,7 @@ const CreateOrderSchema = z.object({
   customerName: z.string().trim().min(2, 'Name must be at least 2 characters').max(100),
   customerPhone: z.string().trim().regex(/^[0-9+()-\s]{10,20}$/, 'Valid phone number required'),
   customerAddress: z.string().trim().max(500).optional().nullable(),
-  items: z.array(OrderItemSchema).min(1, 'At least one product is required'),
+  items: z.array(OrderItemSchema).min(1, 'At least one product is required').max(10, 'At most 10 products per order'),
   paymentMethod: z.enum(['showroom', 'upi_advance', 'whatsapp']),
   notes: z.string().trim().max(1000).optional().nullable(),
 });
@@ -133,7 +159,14 @@ const ProductMutationSchema = z.object({
   weightInGrams: z.number().positive().max(5000),
   size: z.string().trim().max(100).optional().nullable(),
   description: z.string().trim().min(5).max(3000),
-  images: z.array(z.string().url().or(z.string().startsWith('/'))).min(1),
+  images: z
+    .array(
+      z
+        .string()
+        .max(500)
+        .regex(/^\/(?!\/)/, 'Images must be same-origin /uploads or /assets paths')
+    )
+    .min(1),
   imageAlts: z.array(z.string().trim().max(300)).optional().default([]),
   collections: z.array(z.string().trim()).default([]),
   isPlaceholder: z.boolean().default(false),
@@ -287,7 +320,7 @@ apiRouter.get('/products/:id', (req: Request, res: Response) => {
   }
 });
 
-apiRouter.post('/bookings', (req: Request, res: Response) => {
+apiRouter.post('/bookings', enforcePublicOrigin, (req: Request, res: Response) => {
   const clientIp = getClientIp(req);
   const rl = checkPersistentRateLimit(`booking:${clientIp}`, 20, 60 * 60 * 1000);
   if (!rl.allowed) {
@@ -325,7 +358,7 @@ apiRouter.post('/bookings', (req: Request, res: Response) => {
   });
 });
 
-apiRouter.post('/orders', (req: Request, res: Response) => {
+apiRouter.post('/orders', enforcePublicOrigin, (req: Request, res: Response) => {
   const clientIp = getClientIp(req);
   const rl = checkPersistentRateLimit(`order:${clientIp}`, 20, 60 * 60 * 1000);
   if (!rl.allowed) {
@@ -354,6 +387,11 @@ apiRouter.post('/orders', (req: Request, res: Response) => {
     }
     if (!product.is_in_stock) {
       return res.status(400).json({ error: `${product.name} is currently out of stock.` });
+    }
+
+    const available = Number(product.stock_qty ?? 0);
+    if (available > 0 && item.quantity > available) {
+      return res.status(400).json({ error: `Only ${available} unit(s) of ${product.name} remain in stock.` });
     }
 
     const weight = Number(product.weight_in_grams);
@@ -389,24 +427,38 @@ apiRouter.post('/orders', (req: Request, res: Response) => {
   const orderId = generateUniqueId('KG-ORD');
   const now = new Date().toISOString();
 
-  db.prepare(`
-    INSERT INTO orders (
-      id, customer_name, customer_phone, customer_address, items_json,
-      total_weight_grams, total_estimated_amount, payment_method, payment_status,
-      order_status, notes, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_verification', 'new', ?, ?)
-  `).run(
-    orderId,
-    customerName,
-    customerPhone,
-    customerAddress || null,
-    JSON.stringify(orderItemsDetails),
-    Number(totalWeightGrams.toFixed(2)),
-    totalEstimatedAmount,
-    paymentMethod,
-    notes || null,
-    now
-  );
+  // Stock is decremented atomically with the order insert, so concurrent orders
+  // cannot oversell the last piece.
+  const placeOrder = db.transaction(() => {
+    for (const item of items) {
+      db.prepare(
+        `UPDATE products
+            SET stock_qty = MAX(stock_qty - ?, 0),
+                is_in_stock = CASE WHEN stock_qty - ? <= 0 THEN 0 ELSE is_in_stock END
+          WHERE id = ?`
+      ).run(item.quantity, item.quantity, item.productId);
+    }
+
+    db.prepare(`
+      INSERT INTO orders (
+        id, customer_name, customer_phone, customer_address, items_json,
+        total_weight_grams, total_estimated_amount, payment_method, payment_status,
+        order_status, notes, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_verification', 'new', ?, ?)
+    `).run(
+      orderId,
+      customerName,
+      customerPhone,
+      customerAddress || null,
+      JSON.stringify(orderItemsDetails),
+      Number(totalWeightGrams.toFixed(2)),
+      totalEstimatedAmount,
+      paymentMethod,
+      notes || null,
+      now
+    );
+  });
+  placeOrder();
 
   return res.status(201).json({
     success: true,
@@ -427,6 +479,12 @@ apiRouter.post('/orders', (req: Request, res: Response) => {
 });
 
 apiRouter.get('/orders/:id', (req: Request, res: Response) => {
+  const clientIp = getClientIp(req);
+  const rl = checkPersistentRateLimit(`order-lookup:${clientIp}`, 30, 15 * 60 * 1000);
+  if (!rl.allowed) {
+    return res.status(429).json({ error: 'Too many order lookups. Please try again later.' });
+  }
+
   const { id } = req.params;
   const { phone } = req.query;
 
@@ -440,9 +498,14 @@ apiRouter.get('/orders/:id', (req: Request, res: Response) => {
   if (!row) return res.status(404).json({ error: 'Order not found' });
 
   const cleanQueryPhone = phone.replace(/\D/g, '');
-  const cleanOrderPhone = row.customer_phone.replace(/\D/g, '');
-  if (!cleanQueryPhone || cleanQueryPhone.length < 10 || !cleanOrderPhone.endsWith(cleanQueryPhone.slice(-10))) {
-    return res.status(403).json({ error: 'Forbidden: Phone number does not match this order record.' });
+  const cleanOrderPhone = String(row.customer_phone || '').replace(/\D/g, '');
+  // Exact match on the full national number (last 10 digits covers +91 style
+  // prefixes). A suffix-only guess must not unlock the record, and mismatches
+  // return 404 so the endpoint cannot confirm that an order id exists.
+  const queryTail = cleanQueryPhone.slice(-10);
+  const orderTail = cleanOrderPhone.slice(-10);
+  if (!queryTail || queryTail.length < 10 || queryTail !== orderTail) {
+    return res.status(404).json({ error: 'Order not found.' });
   }
 
   return res.json({
@@ -462,7 +525,7 @@ apiRouter.get('/orders/:id', (req: Request, res: Response) => {
   });
 });
 
-apiRouter.post('/custom-inquiries', (req: Request, res: Response) => {
+apiRouter.post('/custom-inquiries', enforcePublicOrigin, (req: Request, res: Response) => {
   const clientIp = getClientIp(req);
   const rl = checkPersistentRateLimit(`inquiry:${clientIp}`, 15, 60 * 60 * 1000);
   if (!rl.allowed) {
@@ -506,7 +569,13 @@ apiRouter.post('/custom-inquiries', (req: Request, res: Response) => {
 });
 
 // Zero-API-Call Local RAG Customer Concierge
-apiRouter.post('/chat', async (req: Request, res: Response) => {
+apiRouter.post('/chat', enforcePublicOrigin, async (req: Request, res: Response) => {
+  if (activeChats >= MAX_CONCURRENT_CHATS) {
+    res.setHeader('Retry-After', '2');
+    return res.status(503).json({ error: 'The showroom assistant is busy. Please retry in a moment.' });
+  }
+  activeChats += 1;
+
   const clientIp = getClientIp(req);
   const rl = checkPersistentRateLimit(`chat:${clientIp}`, 40, 15 * 60 * 1000);
   if (!rl.allowed) {
@@ -523,18 +592,20 @@ apiRouter.post('/chat', async (req: Request, res: Response) => {
     return res.json({ success: true, ...result });
   } catch (err: any) {
     return res.status(500).json({ error: 'Failed to process your question.' });
+  } finally {
+    activeChats = Math.max(0, activeChats - 1);
   }
 });
 
 // ==========================================
 // ISOLATED ADMIN ERP ENDPOINTS (/api/admin/*)
 // ==========================================
-apiRouter.use('/admin', enforceAdminOrigin);
+apiRouter.use('/admin', enforceAdminGateway, enforceAdminOrigin, adminNoStore);
 
 // 1. Login Step 1 (Password + Persistent Brute-Force Lockout)
-apiRouter.post('/admin/login', (req: Request, res: Response) => {
+apiRouter.post('/admin/login', async (req: Request, res: Response) => {
   const clientIp = getClientIp(req);
-  const ipRl = checkPersistentRateLimit(`admin-ip:${clientIp}`, 8, 15 * 60 * 1000);
+  const ipRl = peekPersistentRateLimit(`admin-ip:${clientIp}`, 8, 15 * 60 * 1000);
   if (!ipRl.allowed) {
     logAuditEvent({
       actor: req.body?.username || 'unknown',
@@ -552,26 +623,35 @@ apiRouter.post('/admin/login', (req: Request, res: Response) => {
   }
 
   const { username, password } = parseResult.data;
+  const identityKey = `login-fail:${clientIp}:${username}`;
+
+  const identityRl = peekPersistentRateLimit(identityKey, 50, 15 * 60 * 1000);
+  if (!identityRl.allowed) {
+    return res.status(429).json({
+      error: `Too many failed attempts for this account from this address. Retry in ${identityRl.retryAfterSec}s.`,
+    });
+  }
+
   const user = db
     .prepare(
-      'SELECT username, password_hash, role, display_name, totp_enabled, is_active, failed_attempts, locked_until FROM admin_users WHERE username = ?'
+      'SELECT username, password_hash, role, display_name, totp_enabled, is_active, failed_attempts FROM admin_users WHERE username = ?'
     )
     .get(username) as any;
 
-  if (!user || user.is_active !== 1) {
-    logAuditEvent({ actor: username, action: 'LOGIN_FAILED_UNKNOWN_USER', ipAddress: clientIp });
-    return res.status(401).json({ error: 'Invalid credentials.' });
-  }
+  // Compare even for unknown accounts so response timing cannot confirm usernames.
+  const passwordOk = bcrypt.compareSync(password, user?.password_hash || DUMMY_PASSWORD_HASH);
 
-  if (user.locked_until && Date.now() < user.locked_until) {
-    const waitMin = Math.ceil((user.locked_until - Date.now()) / 60000);
-    logAuditEvent({ actor: username, role: user.role, action: 'LOGIN_BLOCKED_LOCKED', ipAddress: clientIp });
-    return res.status(429).json({ error: `Account temporarily locked due to failed attempts. Try again in ${waitMin} minute(s).` });
-  }
-
-  if (!bcrypt.compareSync(password, user.password_hash)) {
-    recordFailedLoginAttempt(username);
-    logAuditEvent({ actor: username, role: user.role, action: 'LOGIN_FAILED_BAD_PASSWORD', ipAddress: clientIp });
+  if (!user || user.is_active !== 1 || !passwordOk) {
+    bumpPersistentRateLimit(`admin-ip:${clientIp}`, 8, 15 * 60 * 1000);
+    const failures = bumpPersistentRateLimit(identityKey, 50, 15 * 60 * 1000);
+    if (user) recordFailedLoginAttempt(username);
+    logAuditEvent({
+      actor: username,
+      role: user?.role || null,
+      action: user ? 'LOGIN_FAILED_BAD_PASSWORD' : 'LOGIN_FAILED_UNKNOWN_USER',
+      ipAddress: clientIp,
+    });
+    await delay(loginBackoffMs(failures));
     return res.status(401).json({ error: 'Invalid credentials.' });
   }
 
@@ -587,6 +667,7 @@ apiRouter.post('/admin/login', (req: Request, res: Response) => {
   }
 
   clearRateLimit(`admin-ip:${clientIp}`);
+  clearRateLimit(`login-fail:${clientIp}:${user.username}`);
   resetLoginFailures(user.username);
   const { token, csrfToken, expiresAt } = createAdminSession(user.username, user.role, req);
   setSessionCookie(res, token, req);
@@ -603,7 +684,6 @@ apiRouter.post('/admin/login', (req: Request, res: Response) => {
     success: true,
     requiresTotp: false,
     csrfToken,
-    token, // Provided only for non-browser CLI/test automation; browser relies on HttpOnly cookie + CSRF header
     expiresAt,
     user: {
       username: user.username,
@@ -615,7 +695,7 @@ apiRouter.post('/admin/login', (req: Request, res: Response) => {
 });
 
 // 2. Login Step 2 (TOTP 2FA or Recovery Code Verification)
-apiRouter.post('/admin/login/verify-totp', (req: Request, res: Response) => {
+apiRouter.post('/admin/login/verify-totp', async (req: Request, res: Response) => {
   const clientIp = getClientIp(req);
   const rl = checkPersistentRateLimit(`admin-totp:${clientIp}`, 8, 15 * 60 * 1000);
   if (!rl.allowed) {
@@ -640,7 +720,7 @@ apiRouter.post('/admin/login/verify-totp', (req: Request, res: Response) => {
     return res.status(401).json({ error: 'Invalid 2FA state.' });
   }
 
-  let verified = verifyTotpCode(user.totp_secret, parsed.data.code);
+  let verified = verifyTotpCode(decryptSecret(user.totp_secret), parsed.data.code);
 
   // Check one-time recovery code fallback
   if (!verified) {
@@ -659,8 +739,10 @@ apiRouter.post('/admin/login/verify-totp', (req: Request, res: Response) => {
   }
 
   if (!verified) {
+    const failures = bumpPersistentRateLimit(`login-fail:${clientIp}:${username}`, 50, 15 * 60 * 1000);
     recordFailedLoginAttempt(username);
     logAuditEvent({ actor: username, role: user.role, action: 'LOGIN_2FA_FAILED', ipAddress: clientIp });
+    await delay(loginBackoffMs(failures));
     return res.status(401).json({ error: 'Invalid Authenticator or recovery code.' });
   }
 
@@ -681,7 +763,6 @@ apiRouter.post('/admin/login/verify-totp', (req: Request, res: Response) => {
   return res.json({
     success: true,
     csrfToken,
-    token,
     expiresAt,
     user: {
       username: user.username,
@@ -708,12 +789,14 @@ apiRouter.get('/admin/me', requireAdminAuth, (req: AuthenticatedRequest, res: Re
 });
 
 apiRouter.post('/admin/logout', requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
-  const cookieToken = req.cookies?.[SESSION_COOKIE_NAME];
-  const authHeader = req.headers.authorization;
-  const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.substring(7).trim() : '';
+  const cookieToken = String(req.cookies?.[SESSION_COOKIE_NAME] || '');
+  const bearerToken =
+    process.env.ALLOW_BEARER_AUTH === 'true' && req.headers.authorization?.startsWith('Bearer ')
+      ? req.headers.authorization.substring(7).trim()
+      : '';
   const token = cookieToken || bearerToken;
   if (token) {
-    db.prepare('DELETE FROM admin_sessions WHERE token = ?').run(token);
+    db.prepare('DELETE FROM admin_sessions WHERE token = ?').run(hashSessionToken(token));
   }
   clearSessionCookie(res, req);
   logAuditEvent({ actor: req.adminUser!.username, role: req.adminUser!.role, action: 'LOGOUT', ipAddress: getClientIp(req) });
@@ -724,6 +807,13 @@ apiRouter.post('/admin/logout', requireAdminAuth, (req: AuthenticatedRequest, re
 const pendingTotpSecrets = new Map<string, { secret: string; expiresAt: number }>();
 
 apiRouter.post('/admin/2fa/setup', requireAdminAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const currentPassword = String(req.body?.currentPassword || '');
+  const account = db
+    .prepare('SELECT password_hash FROM admin_users WHERE username = ?')
+    .get(req.adminUser!.username) as { password_hash: string } | undefined;
+  if (!account || !currentPassword || !bcrypt.compareSync(currentPassword, account.password_hash)) {
+    return res.status(401).json({ error: 'Current password is required to enroll 2FA.' });
+  }
   const setup = await generateTotpSetup(req.adminUser!.username);
   pendingTotpSecrets.set(req.adminUser!.username, {
     secret: setup.secret,
@@ -750,7 +840,7 @@ apiRouter.post('/admin/2fa/enable', requireAdminAuth, (req: AuthenticatedRequest
   const recovery = generateRecoveryCodes();
   db.prepare(`
     UPDATE admin_users SET totp_secret = ?, totp_enabled = 1, recovery_codes_hash = ? WHERE username = ?
-  `).run(pending.secret, JSON.stringify(recovery.hashed), req.adminUser!.username);
+  `).run(encryptSecret(pending.secret), JSON.stringify(recovery.hashed), req.adminUser!.username);
   pendingTotpSecrets.delete(req.adminUser!.username);
 
   logAuditEvent({
@@ -773,7 +863,7 @@ apiRouter.post('/admin/2fa/disable', requireAdminAuth, (req: AuthenticatedReques
   if (!user || !password || !bcrypt.compareSync(String(password), user.password_hash)) {
     return res.status(401).json({ error: 'Current password is incorrect.' });
   }
-  if (user.totp_secret && !verifyTotpCode(user.totp_secret, String(code || ''))) {
+  if (user.totp_secret && !verifyTotpCode(decryptSecret(user.totp_secret), String(code || ''))) {
     return res.status(401).json({ error: 'Valid 6-digit Authenticator code required to disable 2FA.' });
   }
   db.prepare("UPDATE admin_users SET totp_secret = NULL, totp_enabled = 0, recovery_codes_hash = '[]' WHERE username = ?").run(
@@ -794,6 +884,11 @@ apiRouter.post('/admin/change-password', requireAdminAuth, (req: AuthenticatedRe
   }
   const newHash = bcrypt.hashSync(String(newPassword), 12);
   db.prepare('UPDATE admin_users SET password_hash = ? WHERE username = ?').run(newHash, req.adminUser!.username);
+  // A password change invalidates every other session for this account.
+  revokeUserSessions(
+    req.adminUser!.username,
+    String(req.cookies?.[SESSION_COOKIE_NAME] || '') || undefined
+  );
   logAuditEvent({ actor: req.adminUser!.username, role: req.adminUser!.role, action: 'PASSWORD_CHANGED', ipAddress: getClientIp(req) });
   return res.json({ success: true, message: 'Password updated successfully.' });
 });
@@ -1065,7 +1160,7 @@ apiRouter.post(
   '/admin/upload',
   requireAdminAuth,
   uploadImageMulter.array('images', 5),
-  (req: AuthenticatedRequest, res: Response) => {
+  async (req: AuthenticatedRequest, res: Response) => {
     const files = (req.files as Express.Multer.File[]) || [];
     if (files.length === 0) {
       return res.status(400).json({ error: 'Please select at least one JPG, PNG, or WebP image (max 5MB).' });
@@ -1081,7 +1176,22 @@ apiRouter.post(
       }
       const safeName = `kg-${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${ext}`;
       const dest = path.join(UPLOADS_DIR, safeName);
-      fs.writeFileSync(dest, f.buffer);
+      // Re-encode so EXIF/metadata is stripped and an image/HTML polyglot cannot
+      // survive the round trip. Anything undecodable is rejected.
+      try {
+        const pipeline = sharp(f.buffer, { failOn: 'error' }).rotate();
+        const encoded =
+          ext === 'png'
+            ? await pipeline.png({ compressionLevel: 9 }).toBuffer()
+            : ext === 'webp'
+              ? await pipeline.webp({ quality: 82 }).toBuffer()
+              : await pipeline.jpeg({ quality: 82, mozjpeg: true }).toBuffer();
+        fs.writeFileSync(dest, encoded);
+      } catch {
+        return res.status(400).json({
+          error: `Rejected "${f.originalname}": the file is not a decodable image.`,
+        });
+      }
       uploaded.push({ url: `/uploads/${safeName}`, originalName: f.originalname });
     }
 
@@ -1294,6 +1404,13 @@ apiRouter.post(
       if (!file) {
         return res.status(400).json({ error: 'Please select a PDF, TXT, MD, or CSV document.' });
       }
+      const ext = (file.originalname.toLowerCase().split('.').pop() || '').trim();
+      if (!['pdf', 'txt', 'md', 'csv'].includes(ext)) {
+        return res.status(400).json({ error: 'Only PDF, TXT, MD, or CSV documents are accepted.' });
+      }
+      if (ext === 'pdf' && file.buffer.subarray(0, 5).toString('ascii') !== '%PDF-') {
+        return res.status(400).json({ error: 'This file is not a valid PDF.' });
+      }
       const title = String(req.body?.title || file.originalname.replace(/\.[^.]+$/, '')).trim().slice(0, 140);
       const docType = String(req.body?.docType || 'policy').trim().slice(0, 40);
       const text = await extractTextFromUpload(file.buffer, file.originalname);
@@ -1491,7 +1608,12 @@ apiRouter.get('/admin/audit-logs', requireAdminAuth, requireOwnerRole, (req: Aut
 
 apiRouter.get('/admin/export/orders.csv', requireAdminAuth, (_req: AuthenticatedRequest, res: Response) => {
   const rows = db.prepare('SELECT * FROM orders ORDER BY created_at DESC').all() as any[];
-  const escapeCsv = (val: any) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+  const escapeCsv = (val: any) => {
+    const raw = String(val ?? '');
+    // Neutralise spreadsheet formulas (CSV injection) before quoting.
+    const guarded = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+    return `"${guarded.replace(/"/g, '""')}"`;
+  };
   const header = 'Order ID,Created At,Customer Name,Phone,Total Weight (g),Estimated INR,Payment Method,Payment Status,Order Status\n';
   const body = rows
     .map((r) =>
@@ -1519,7 +1641,12 @@ apiRouter.get('/admin/export/orders.csv', requireAdminAuth, (_req: Authenticated
 apiRouter.get('/admin/export/inventory.csv', requireAdminAuth, (_req: AuthenticatedRequest, res: Response) => {
   const { gold24k, silver999 } = getEffectiveBullionRates();
   const rows = db.prepare('SELECT * FROM products ORDER BY metal ASC, category ASC').all() as any[];
-  const escapeCsv = (val: any) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+  const escapeCsv = (val: any) => {
+    const raw = String(val ?? '');
+    // Neutralise spreadsheet formulas (CSV injection) before quoting.
+    const guarded = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+    return `"${guarded.replace(/"/g, '""')}"`;
+  };
   const header = 'ID,SKU,Name,Metal,Category,Purity,Weight (g),Making %,Stock Qty,In Stock,Estimated Unit INR\n';
   const body = rows
     .map((r) => {

@@ -12,6 +12,7 @@ export const SecurityView: React.FC<SecurityViewProps> = ({ currentUser, onReloa
   // 2FA Setup state
   const [setupQrSvg, setSetupQrSvg] = useState<string | null>(null);
   const [setupSecret, setSetupSecret] = useState('');
+  const [setupPassword, setSetupPassword] = useState('');
   const [totpCode, setTotpCode] = useState('');
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
 
@@ -45,13 +46,21 @@ export const SecurityView: React.FC<SecurityViewProps> = ({ currentUser, onReloa
     loadOwnerSecurity();
   }, [currentUser.role]);
 
-  const start2faSetup = async () => {
-    const res = await adminFetch('/api/admin/2fa/setup', { method: 'POST' });
+  const start2faSetup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = await adminFetch('/api/admin/2fa/setup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ currentPassword: setupPassword }),
+    });
     const data = await res.json();
     if (res.ok) {
       setSetupQrSvg(data.qrSvg);
       setSetupSecret(data.secret);
+      setSetupPassword('');
       setRecoveryCodes(null);
+    } else {
+      onNotify(data.error || 'Could not start 2FA enrollment');
     }
   };
 
@@ -166,18 +175,25 @@ export const SecurityView: React.FC<SecurityViewProps> = ({ currentUser, onReloa
           </div>
 
           {!currentUser.totpEnabled && !setupQrSvg && (
-            <div className="space-y-3">
+            <form onSubmit={start2faSetup} className="space-y-3">
               <p className="text-[#6B635B]">
                 Protect your account with Google Authenticator, 1Password, or Authy. QR codes are generated locally with zero external API calls.
               </p>
+              <input
+                type="password"
+                required
+                value={setupPassword}
+                onChange={(e) => setSetupPassword(e.target.value)}
+                placeholder="Confirm current password"
+                className="w-full px-3 py-2 bg-[#FAF8F4] border border-[#D4C8B4] rounded-md"
+              />
               <button
-                type="button"
-                onClick={start2faSetup}
+                type="submit"
                 className="px-4 py-2 bg-[#7D1922] text-[#FAF8F4] rounded-md font-semibold cursor-pointer"
               >
                 Enroll TOTP 2FA Now
               </button>
-            </div>
+            </form>
           )}
 
           {setupQrSvg && (

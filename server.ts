@@ -1,10 +1,14 @@
 import express from 'express';
 import cookieParser from 'cookie-parser';
-import { initDatabase, db, UPLOADS_DIR } from './server/db.ts';
+import { initDatabase, db, UPLOADS_DIR, checkPersistenceConfig } from './server/db.ts';
 import { seedProductsIfEmpty } from './server/seed.ts';
 import { seedDefaultKnowledgeBaseIfEmpty } from './server/rag.ts';
 import { apiRouter } from './server/api.ts';
-import { getAllowedAdminOrigins, getAllowedStorefrontOrigins } from './server/auth.ts';
+import {
+  assertRuntimeSecrets,
+  getAllowedAdminOrigins,
+  getAllowedStorefrontOrigins,
+} from './server/auth.ts';
 
 initDatabase();
 seedProductsIfEmpty();
@@ -22,13 +26,36 @@ const CONTENT_SECURITY_POLICY = [
   "base-uri 'self'",
   "form-action 'self'",
   "frame-ancestors 'none'",
+  "frame-src 'none'",
+  "worker-src 'self'",
+  "manifest-src 'self'",
 ].join('; ');
+
+/**
+ * Headers for the admin -> API hop. The inbound gateway header is always
+ * stripped, then re-added from server-side config, so a client cannot forge it.
+ */
+function buildAdminProxyHeaders(req: express.Request, originOverride?: string): Record<string, string> {
+  const headers: Record<string, string> = {};
+  for (const [k, v] of Object.entries(req.headers)) {
+    const key = k.toLowerCase();
+    if (typeof v === 'string' && key !== 'host' && key !== 'x-kg-admin-gateway') {
+      headers[key] = v;
+    }
+  }
+  if (originOverride) headers.origin = originOverride;
+  const gatewaySecret = (process.env.ADMIN_GATEWAY_SECRET || '').trim();
+  if (gatewaySecret) headers['x-kg-admin-gateway'] = gatewaySecret;
+  return headers;
+}
 
 function applySecurityHeaders(res: express.Response) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
   res.setHeader('Content-Security-Policy', CONTENT_SECURITY_POLICY);
   if (process.env.NODE_ENV === 'production') {
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
@@ -41,10 +68,27 @@ export async function startServer() {
   const ADMIN_PORT = process.env.ADMIN_PORT ? parseInt(process.env.ADMIN_PORT, 10) : 3001;
   const APP_MODE = (process.env.APP_MODE || 'dual').toLowerCase(); // 'dual' | 'api' | 'storefront' | 'admin'
   const isProduction = process.env.NODE_ENV === 'production';
+  // The public listener must be reachable by the host proxy; the admin listener
+  // stays on loopback unless a host explicitly needs otherwise.
+  const PUBLIC_BIND_HOST = process.env.BIND_HOST || '0.0.0.0';
+  const ADMIN_BIND_HOST = process.env.BIND_HOST || (APP_MODE === 'admin' ? '0.0.0.0' : '127.0.0.1');
+
+  // Refuse to boot in production without a strong session secret, and tell the
+  // operator when SQLite is living on an ephemeral filesystem.
+  if (APP_MODE !== 'admin') {
+    assertRuntimeSecrets();
+    checkPersistenceConfig();
+  }
 
   app.disable('x-powered-by');
+  // Trust exactly the configured number of proxy hops. Without this, req.ip is
+  // the proxy address; with a larger value an attacker-supplied X-Forwarded-For
+  // would be believed. TRUST_PROXY_HOPS=1 on Render/native deployments.
+  const trustProxyHops = Number(process.env.TRUST_PROXY_HOPS || 0);
+  if (Number.isFinite(trustProxyHops) && trustProxyHops > 0) {
+    app.set('trust proxy', trustProxyHops);
+  }
   app.use(express.json({ limit: '2mb' }));
-  app.use(express.urlencoded({ extended: true, limit: '2mb' }));
   app.use(cookieParser());
 
   // Strict Origin-Segmented CORS & Security Headers
@@ -87,6 +131,7 @@ export async function startServer() {
     express.static(UPLOADS_DIR, {
       setHeaders: (res) => {
         res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Content-Disposition', 'inline');
         res.setHeader('Cache-Control', 'public, max-age=604800');
       },
     })
@@ -274,11 +319,7 @@ export async function startServer() {
       // Manual proxy for /api and /uploads on isolated Express host
       adminApp.use(['/api', '/uploads'], async (req, res) => {
         const targetUrl = `http://127.0.0.1:${PORT}${req.originalUrl}`;
-        const headers: Record<string, string> = {};
-        for (const [k, v] of Object.entries(req.headers)) {
-          if (typeof v === 'string' && k.toLowerCase() !== 'host') headers[k] = v;
-        }
-        headers['origin'] = `http://localhost:${listenPort}`;
+        const headers = buildAdminProxyHeaders(req, `http://localhost:${listenPort}`);
         const bodyChunks: Buffer[] = [];
         req.on('data', (c) => bodyChunks.push(c));
         req.on('end', async () => {
@@ -317,10 +358,7 @@ export async function startServer() {
       if (upstreamApi) {
         adminApp.use(['/api', '/uploads'], (req, res) => {
           const targetUrl = `${upstreamApi}${req.originalUrl}`;
-          const headers: Record<string, string> = {};
-          for (const [k, v] of Object.entries(req.headers)) {
-            if (typeof v === 'string' && k.toLowerCase() !== 'host') headers[k] = v;
-          }
+          const headers = buildAdminProxyHeaders(req);
           const bodyChunks: Buffer[] = [];
           req.on('data', (c) => bodyChunks.push(c));
           req.on('end', async () => {
@@ -345,7 +383,7 @@ export async function startServer() {
       });
     }
 
-    return adminApp.listen(listenPort, '0.0.0.0', () => {
+    return adminApp.listen(listenPort, ADMIN_BIND_HOST, () => {
       console.log(`[Kundan Gold Admin ERP] Isolated Admin Portal running on http://localhost:${listenPort}`);
     });
   }
@@ -355,7 +393,7 @@ export async function startServer() {
     return { app, server: adminServer };
   }
 
-  const server = app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, PUBLIC_BIND_HOST, () => {
     console.log(`[Kundan Gold] ${APP_MODE.toUpperCase()} Server running on http://localhost:${PORT}`);
   });
 
