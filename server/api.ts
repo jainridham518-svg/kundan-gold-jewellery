@@ -1000,7 +1000,7 @@ apiRouter.patch('/admin/bookings/:id', requireAdminAuth, (req: AuthenticatedRequ
     role: req.adminUser!.role,
     action: 'BOOKING_STATUS_UPDATED',
     targetType: 'booking',
-    targetId: req.params.id,
+    targetId: String(req.params.id),
     ipAddress: getClientIp(req),
     details: { status },
   });
@@ -1029,7 +1029,7 @@ apiRouter.patch('/admin/orders/:id', requireAdminAuth, (req: AuthenticatedReques
     role: req.adminUser!.role,
     action: 'ORDER_UPDATED',
     targetType: 'order',
-    targetId: req.params.id,
+    targetId: String(req.params.id),
     ipAddress: getClientIp(req),
     details: { orderStatus, paymentStatus },
   });
@@ -1053,7 +1053,7 @@ apiRouter.patch('/admin/inquiries/:id', requireAdminAuth, (req: AuthenticatedReq
     role: req.adminUser!.role,
     action: 'INQUIRY_STATUS_UPDATED',
     targetType: 'inquiry',
-    targetId: req.params.id,
+    targetId: String(req.params.id),
     ipAddress: getClientIp(req),
     details: { status },
   });
@@ -1202,7 +1202,7 @@ apiRouter.put('/admin/products/:id', requireAdminAuth, (req: AuthenticatedReques
     role: req.adminUser!.role,
     action: 'PRODUCT_UPDATED',
     targetType: 'product',
-    targetId: req.params.id,
+    targetId: String(req.params.id),
     ipAddress: getClientIp(req),
     details: { name: p.name, stockQty: p.stockQty, isInStock: p.isInStock },
   });
@@ -1218,7 +1218,7 @@ apiRouter.delete('/admin/products/:id', requireAdminAuth, requireOwnerRole, (req
     role: req.adminUser!.role,
     action: 'PRODUCT_DELETED',
     targetType: 'product',
-    targetId: req.params.id,
+    targetId: String(req.params.id),
     ipAddress: getClientIp(req),
   });
   return res.json({ success: true, message: 'Product removed from catalogue' });
@@ -1372,7 +1372,7 @@ apiRouter.delete('/admin/kb/:id', requireAdminAuth, requireOwnerRole, (req: Auth
     role: req.adminUser!.role,
     action: 'KB_DOCUMENT_DELETED',
     targetType: 'kb_document',
-    targetId: req.params.id,
+    targetId: String(req.params.id),
     ipAddress: getClientIp(req),
   });
   return res.json({ success: true });
@@ -1440,7 +1440,7 @@ apiRouter.post('/admin/users', requireAdminAuth, requireOwnerRole, (req: Authent
 });
 
 apiRouter.patch('/admin/users/:username', requireAdminAuth, requireOwnerRole, (req: AuthenticatedRequest, res: Response) => {
-  const target = req.params.username;
+  const target = String(req.params.username);
   if (target === req.adminUser!.username && req.body?.isActive === false) {
     return res.status(400).json({ error: 'You cannot deactivate your own active Owner account.' });
   }

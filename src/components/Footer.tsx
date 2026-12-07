@@ -1,5 +1,6 @@
 import React from 'react';
-import { MapPin, Phone, MessageCircle, ArrowUp, Instagram } from 'lucide-react';
+import { MapPin, Phone, MessageCircle, ArrowUp } from 'lucide-react';
+import { InstagramIcon } from './InstagramIcon.tsx';
 import { BUSINESS_INFO, getWhatsAppUrl } from '../data/businessInfo.ts';
 import { ActivePage } from '../types.ts';
 import { BrandLogo } from '../brand/BrandLogo.tsx';
@@ -48,7 +49,7 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, onOpenBookVisit }) =
                 aria-label="Follow Kundan Gold on Instagram"
                 className="inline-flex items-center gap-1.5 bg-[#241E1B] hover:bg-[#2F2723] text-[#FAF8F4] border border-[#3E352F] text-xs font-semibold px-3.5 py-2 rounded-md"
               >
-                <Instagram className="w-3.5 h-3.5 text-[#D4AF61]" />
+                <InstagramIcon className="w-3.5 h-3.5 text-[#D4AF61]" />
                 <span>Instagram</span>
               </a>
             </div>

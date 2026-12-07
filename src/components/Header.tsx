@@ -8,7 +8,6 @@ import {
   X,
   Calendar,
   ChevronDown,
-  Instagram,
   ShoppingBag,
   Scale,
 } from 'lucide-react';
@@ -16,6 +15,7 @@ import { BUSINESS_INFO, getStoreOpenStatus } from '../data/businessInfo.ts';
 import { ActivePage } from '../types.ts';
 import { useCart } from '../context/CartContext.tsx';
 import { BrandLogo } from '../brand/BrandLogo.tsx';
+import { InstagramIcon } from './InstagramIcon.tsx';
 
 interface HeaderProps {
   activePage: ActivePage;
@@ -95,7 +95,7 @@ export const Header: React.FC<HeaderProps> = ({
               className="flex items-center gap-1.5 text-[#FAF8F4]/90 hover:text-[#D4AF61] transition-colors"
               aria-label="Follow Kundan Gold on Instagram (opens in a new tab)"
             >
-              <Instagram className="w-3.5 h-3.5 text-[#D4AF61] shrink-0" />
+              <InstagramIcon className="w-3.5 h-3.5 text-[#D4AF61] shrink-0" />
               <span className="hidden sm:inline">@kundan_gold_kalyan</span>
             </a>
             <span className="text-[#FAF8F4]/30 select-none" aria-hidden="true">|</span>

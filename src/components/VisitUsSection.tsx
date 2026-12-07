@@ -7,8 +7,8 @@ import {
   Clock,
   Calendar,
   ExternalLink,
-  Instagram,
 } from 'lucide-react';
+import { InstagramIcon } from './InstagramIcon.tsx';
 import { BUSINESS_INFO, getWhatsAppUrl, getStoreOpenStatus } from '../data/businessInfo.ts';
 import storefrontExteriorImg from '../assets/images/storefront_exterior_1792334522356.jpg';
 
@@ -82,7 +82,7 @@ export const VisitUsSection: React.FC<VisitUsSectionProps> = ({ onOpenBookVisit 
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 bg-[#FAF8F4] hover:bg-[#F3EFE6] text-[#1C1917] border border-[#D4C8B4] text-xs font-semibold px-4 py-2.5 rounded-md"
                 >
-                  <Instagram className="w-3.5 h-3.5 text-[#7D1922]" />
+                  <InstagramIcon className="w-3.5 h-3.5 text-[#7D1922]" />
                   <span>Instagram</span>
                 </a>
               </div>

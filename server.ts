@@ -233,7 +233,7 @@ export async function startServer() {
       app.use(vite.middlewares);
     } else {
       app.use(express.static('dist'));
-      app.get('*', (req, res) => {
+      app.get('/*splat', (req, res) => {
         if (req.path.startsWith('/api/') || req.path.startsWith('/uploads/')) {
           return res.status(404).json({ error: 'Not found' });
         }
@@ -297,7 +297,7 @@ export async function startServer() {
         });
       });
       adminApp.use(adminVite.middlewares);
-      adminApp.use('*', async (req, res, next) => {
+      adminApp.use(async (req, res, next) => {
         try {
           const fs = await import('fs');
           let template = fs.readFileSync('admin.html', 'utf-8');
@@ -340,7 +340,7 @@ export async function startServer() {
         });
       }
       adminApp.use(express.static('dist-admin', { index: 'admin.html' }));
-      adminApp.get('*', (_req, res) => {
+      adminApp.get('/*splat', (_req, res) => {
         res.sendFile('dist-admin/admin.html', { root: '.' });
       });
     }
