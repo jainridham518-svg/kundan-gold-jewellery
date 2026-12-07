@@ -1,41 +1,76 @@
-# Kundan Gold — Continuation Handoff for Freebuff
+# Kundan Gold — Continuation Handoff
 
 ## Current State (What Is Already Built & Verified)
 
-All core engineering work is implemented and verified at the TypeScript, build, API, security, and local RAG levels:
+All core engineering work is implemented and verified at the TypeScript, build, API, security and local RAG levels, on **Node 26 LTS** with the production server precompiled to `server.js`.
 
 - **TypeScript check**: `npm run lint` (`tsc --noEmit`) — **PASSED**
 - **Dual Production Builds**: `npm run build:all` — **PASSED**
   - Storefront bundle: `dist/` (zero `/admin` code or routes)
   - Isolated Admin ERP bundle: `dist-admin/` (`admin.html`)
-- **Security & ERP Penetration Suite**: `npm run test:pentest` — **14/14 PASSED** against running `server.ts`:
-  - SQL Injection neutralization (query, path, login)
-  - Origin isolation (Storefront origin `http://localhost:3000` blocked from `/api/admin/*` with `403`)
-  - Legacy hardcoded `admin/kundan@2026` rejected (`401`)
-  - Server-side authoritative order pricing (metal + making % + 3% GST)
-  - BOLA order lookup verification (`400` / `403` / `200`)
-  - Zero-API local RAG `/api/chat` (`Xenova/all-MiniLM-L6-v2` + BM25)
-  - HttpOnly session cookie + `X-CSRF-Token` double-submit guard
-  - Magic-byte product image upload validation (blocks disguised HTML/JS payloads)
-  - Real SQLite ERP analytics (`GET /api/admin/erp-analytics`)
-  - Owner vs Staff RBAC enforcement (`403` when Staff hits Owner-only endpoints)
+- **Precompiled server**: `npm run build:server` — **PASSED** (`server.js`, started with `node`)
+- **Security & ERP Penetration Suite**: `npm run test:pentest` — **28/28 PASSED** against a running server
 
-## Remaining Tasks (Milestones 6 & 7)
+### What the 28 checks cover
 
-1. **Clean Pentest Artifacts in Local DB (Before Prod Seed)**:
-   - `tests/pentest.ts` created test orders under `customer_name = 'PenTest Buyer'` in `data/kundan.db` during verification. Delete test rows before deploying or start with a fresh `data/kundan.db` on the production persistent volume so ERP Analytics has zero dummy/test orders.
+- SQL injection neutralisation (query string, path parameter, login)
+- Origin isolation: no `Origin`/`Sec-Fetch-Site` (**403**), `Sec-Fetch-Site: cross-site` (**403**), untrusted origin (**403**), public storefront origin (**403**)
+- Legacy hardcoded `admin/kundan@2026` rejected (**401**); unauthenticated admin calls (**401**)
+- Server-authoritative order pricing (metal + making % + 3% GST), ignoring client-supplied totals
+- Order lookup requires the **exact** full phone (400 / 404 / 404 / 200) and is rate limited
+- Zero-API local RAG `/api/chat` (`Xenova/all-MiniLM-L6-v2` + BM25) stays grounded
+- Login returns an HttpOnly cookie + CSRF token and **never the raw session token**
+- Admin PII responses carry `Cache-Control: no-store`; an arbitrary Bearer token is rejected
+- CSRF guard: missing token **403**, wrong-length token **403** (not a 500 crash)
+- Upload magic-byte rejection, `.json` KB upload rejection, same-origin-only product image paths
+- CSV export neutralises spreadsheet formulas (`'=1+1`)
+- Real SQLite ERP analytics; Owner vs Staff RBAC on audit logs
+- Rotating `X-Forwarded-For` does **not** reset the login limiter, and failed logins never hard-lock the owner
+- Cross-site and urlencoded public writes are blocked (**403** / **415**)
 
-2. **Visual Browser Inspection (Stopped by Antigravity Quota 429)**:
-   - Start dual servers locally:
-     ```powershell
-     $env:NODE_ENV="production"; $env:APP_MODE="dual"; npx tsx server.ts
-     ```
-   - Inspect `http://localhost:3000` (Storefront + Showroom Assistant chatbot + mobile responsiveness ~390px) and `http://localhost:3001` (Isolated Admin ERP Vault — initial credentials are stored locally in `data/.initial-credentials.json`).
-   - Confirm zero emojis, clean Warm Ivory / Maroon / Gold contrast, descriptive alt text, and working product/KB/analytics flows.
+The suite creates its own fixtures and deletes them (plus restores inventory) at the end, so a passing run leaves the local DB clean.
 
-3. **Live Cloud Hosting & Credentials Handoff**:
-   - The user requested installing a hosting CLI (e.g. `railway`, `flyctl`, or `cloudflare` / `wrangler`) interactively and deploying:
-     1. **Backend API + Persistent Volume** (`/app/data` for `kundan.db`, `uploads/`, and `hf-cache/`). Note RAM: local ONNX `all-MiniLM-L6-v2` uses ~250–350MB RAM; ensure the host plan has >=512MB–1GB RAM, or confirm BM25 fallback works cleanly on 512MB containers.
-     2. **Customer Storefront** (public URL, `APP_MODE=storefront` or static `dist/` with `VITE_API_BASE_URL` pointing to Backend API, `STOREFRONT_ORIGINS` set on API).
-     3. **Isolated Private Admin ERP Portal** (separate private URL/origin, `APP_MODE=admin` with `API_UPSTREAM_URL` or `dist-admin/` with `VITE_API_BASE_URL`, `ADMIN_ORIGINS` strictly set to this origin only!).
-   - Generate fresh production `SESSION_SECRET`, `ADMIN_OWNER_PASSWORD`, and `ADMIN_STAFF_PASSWORD`, verify live login + TOTP 2FA enrollment + live product edit reflecting on storefront, and present the live URLs and credentials to the user.
+## Running Locally (Production Mode)
+
+**`SESSION_SECRET` is mandatory**: at least 32 characters. The server refuses to start in production mode without it, because it keys session-token hashing, TOTP-secret encryption and the audit HMAC chain.
+
+```powershell
+$env:NODE_ENV="production"; $env:APP_MODE="dual"
+$env:SESSION_SECRET="<at least 32 random characters>"
+node server.js          # precompiled bundle (run npm run build:server first)
+# or: npx tsx server.ts for a dev build
+```
+
+- Storefront + API: `http://localhost:3000`
+- Isolated Admin ERP: `http://localhost:3001` (loopback by default; set `BIND_HOST=0.0.0.0` to expose it)
+- Initial admin credentials: `data/.initial-credentials.json` (generated on first boot; default usernames are randomised unless `ADMIN_OWNER_USERNAME`/`ADMIN_STAFF_USERNAME` are set)
+- Development without `SESSION_SECRET` generates `data/.dev-session-secret` once; never commit `data/`
+- Then run: `npm run test:pentest`
+
+### Operational caveat
+
+Rotating `SESSION_SECRET` makes existing encrypted TOTP secrets unreadable. After a rotation, affected accounts must re-enroll 2FA (and existing sessions are invalid anyway). Keep the secret stable per environment; Render's `generateValue` persists it for the life of the service.
+
+## Deployment (Render, free plan)
+
+`render.yaml` defines two native-Node services (`kundan-gold` and `kundan-gold-admin`), both building `server.js` and starting it with `node`.
+
+Required/important environment variables (already wired in the blueprint):
+
+| Variable | Where | Purpose |
+|---|---|---|
+| `SESSION_SECRET` | storefront | 32+ chars; sessions, TOTP encryption, audit chain |
+| `TRUST_PROXY_HOPS` | both | `1` so `req.ip` is the real client behind Render's proxy |
+| `ADMIN_GATEWAY_SECRET` | admin (generated) → storefront (fromService) | shared header proving the call came through the admin proxy |
+| `ADMIN_ORIGINS` | storefront | the admin service URL |
+| `API_UPSTREAM_URL` | admin | the storefront/API service URL |
+| `ADMIN_OWNER_PASSWORD` / `ADMIN_STAFF_PASSWORD` | storefront | `sync: false`, set in the Render dashboard |
+
+Live: `https://kundan-gold.onrender.com` (storefront + API) and `https://kundan-gold-admin.onrender.com` (private ERP).
+
+## Remaining Tasks
+
+1. **Persistent storage (paid Render disk, ~$7/month)**: the free plan's SQLite is ephemeral — products, orders, rate overrides and audit history reset on every deploy or restart. Mount the disk at `/app/data`, set `DATA_DIR_PERSISTENT=true`, and optionally `REQUIRE_PERSISTENT_DATA=true` to make the server refuse to boot without it. Until then, reconcile orders against WhatsApp/store records.
+2. **Visual browser QA**: verify `http://localhost:3000` (or the live URL) at ~390px — no horizontal overflow, zero emojis, clean Warm Ivory/Maroon/Gold contrast, descriptive alt text — plus the admin flows (products, rates, KB, ERP analytics, 2FA enrollment).
+3. **Credential rotation + 2FA**: set fresh `ADMIN_OWNER_PASSWORD`/`ADMIN_STAFF_PASSWORD` in Render, sign in, enroll TOTP for the owner, and store the one-time recovery codes offline.
+4. **Dependency upkeep**: `npm audit` is clean today; re-run it with each dependency bump (`npm run build:all && npm run build:server && npm run test:pentest`).

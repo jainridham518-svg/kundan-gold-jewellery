@@ -1110,11 +1110,38 @@ apiRouter.get('/admin/orders', requireAdminAuth, (_req: AuthenticatedRequest, re
 
 apiRouter.patch('/admin/orders/:id', requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
   const { orderStatus, paymentStatus } = req.body || {};
-  const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(req.params.id);
+  const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(req.params.id) as any;
   if (!order) return res.status(404).json({ error: 'Order not found' });
 
-  if (orderStatus && ['new', 'confirmed', 'in_crafting', 'ready_for_pickup', 'completed', 'cancelled'].includes(orderStatus)) {
-    db.prepare('UPDATE orders SET order_status = ? WHERE id = ?').run(orderStatus, req.params.id);
+  const allowedOrderStatuses = ['new', 'confirmed', 'in_crafting', 'ready_for_pickup', 'completed', 'cancelled'];
+  if (orderStatus && allowedOrderStatuses.includes(orderStatus)) {
+    const items = JSON.parse(order.items_json || '[]') as Array<{ productId: string; quantity: number }>;
+    const wasCancelled = order.order_status === 'cancelled';
+    const willBeCancelled = orderStatus === 'cancelled';
+
+    // Cancelling returns reserved stock; re-opening a cancelled order takes it
+    // back. Both happen in the same transaction as the status change.
+    const applyOrderStatus = db.transaction(() => {
+      if (willBeCancelled && !wasCancelled) {
+        const restore = db.prepare(
+          'UPDATE products SET stock_qty = stock_qty + ?, is_in_stock = 1 WHERE id = ?'
+        );
+        for (const item of items) restore.run(Number(item.quantity) || 0, item.productId);
+      } else if (!willBeCancelled && wasCancelled) {
+        const reconsume = db.prepare(
+          `UPDATE products
+              SET stock_qty = MAX(stock_qty - ?, 0),
+                  is_in_stock = CASE WHEN stock_qty - ? <= 0 THEN 0 ELSE is_in_stock END
+            WHERE id = ?`
+        );
+        for (const item of items) {
+          const qty = Number(item.quantity) || 0;
+          reconsume.run(qty, qty, item.productId);
+        }
+      }
+      db.prepare('UPDATE orders SET order_status = ? WHERE id = ?').run(orderStatus, req.params.id);
+    });
+    applyOrderStatus();
   }
   if (paymentStatus && ['pending_verification', 'advance_paid', 'paid_at_showroom', 'cancelled'].includes(paymentStatus)) {
     db.prepare('UPDATE orders SET payment_status = ? WHERE id = ?').run(paymentStatus, req.params.id);

@@ -13,11 +13,15 @@ Read `HANDOFF.md` and `PROGRESS.json` at the start of any continuation session f
    - In production, deploy them as separate services/origins (`APP_MODE=storefront`/`api` vs `APP_MODE=admin`).
 
 2. **Utmost Security on Admin ERP (`server/auth.ts`)**:
-   - Origin allowlist (`enforceAdminOrigin`) blocks `/api/admin/*` requests originating from the public storefront.
+   - Origin allowlist (`enforceAdminOrigin`) rejects `/api/admin/*` when `Sec-Fetch-Site: cross-site`, when a present `Origin` is not allowlisted, and when a browser request carries neither `Origin` nor `Sec-Fetch-Site`. `enforceAdminGateway` additionally requires the `x-kg-admin-gateway` secret that only the Admin service injects, so the admin API stays unreachable from the public service even without an `Origin` header.
    - Owner + Staff RBAC (`role: 'owner' | 'staff'`). Only `owner` can delete products, change metal rates, delete KB docs, manage users, or read audit logs.
-   - `HttpOnly` cookie (`kg_admin_sid`) + `X-CSRF-Token` double-submit header on all mutating admin endpoints + User-Agent session binding + persistent SQLite brute-force lockouts (`auth_rate_limits`) + immutable `audit_logs`.
-   - RFC 6238 TOTP 2FA (`otpauth` + locally generated `qrcode` SVG) + one-time recovery codes.
-   - Direct image uploads (`POST /api/admin/upload`) verify actual JPEG/PNG/WebP magic bytes and save to `data/uploads/`.
+   - `HttpOnly` cookie (`kg_admin_sid`, session tokens stored only as SHA-256 hashes) + `X-CSRF-Token` double-submit required on every mutating admin endpoint (compared in constant time) + User-Agent session binding. `/api/admin/*` responses send `Cache-Control: no-store`.
+   - Login protection is progressive delay (`150ms → 2s`) plus per-`(IP, username)` counters (`auth_rate_limits`, ceiling 50). There is deliberately **no hard account lockout**, so anonymous traffic cannot lock the owner out.
+   - `getClientIp()` uses `req.ip` only. `X-Forwarded-For` is trusted solely through `TRUST_PROXY_HOPS` (set to `1` on Render); never read the header directly.
+   - RFC 6238 TOTP 2FA (`otpauth` + locally generated `qrcode` SVG) + one-time recovery codes. TOTP secrets are stored AES-256-GCM encrypted with `SESSION_SECRET`, and enrolling/disabling 2FA re-asks for the current password. A password change revokes every other session.
+   - Direct image uploads (`POST /api/admin/upload`) verify JPEG/PNG/WebP magic bytes **and re-encode through `sharp`** (EXIF stripped, polyglots destroyed) before saving to `data/uploads/`.
+   - `audit_logs` rows are HMAC-chained (`prev_hash` → `row_hash`), so deleting or rewriting history breaks the chain.
+   - CSV exports prefix cells beginning with `= + - @ TAB CR` with `'` to neutralise spreadsheet formulas.
    - Initial bootstrap credentials (never commit `data/`): generated on first boot into `data/.initial-credentials.json` unless overridden via env vars.
 
 3. **Zero-API-Call Lifetime-Free Hybrid Local RAG (`server/rag.ts`)**:
@@ -40,9 +44,16 @@ Read `HANDOFF.md` and `PROGRESS.json` at the start of any continuation session f
 
 - Typecheck: `npm run lint`
 - Build Storefront + Isolated Admin: `npm run build:all`
-- Run dual production server locally (Storefront `:3000`, Admin `:3001`):
-  `$env:NODE_ENV="production"; $env:APP_MODE="dual"; npx tsx server.ts`
-- Run security & ERP suite (against running `:3000`): `npm run test:pentest`
+- Build the precompiled server used by Render/Docker: `npm run build:server`
+- Run the production server locally (Storefront `:3000`, Admin `:3001`):
+  ```powershell
+  $env:NODE_ENV="production"; $env:APP_MODE="dual"
+  $env:SESSION_SECRET="<at least 32 random characters>"
+  node server.js   # or: npx tsx server.ts for a dev build
+  ```
+  **`SESSION_SECRET` is mandatory in production mode** (32+ chars). The server refuses to boot without it, because it keys session-token hashing, TOTP-secret encryption and the audit HMAC chain. In development an unset secret is generated once into `data/.dev-session-secret`.
+- Run the 28-check security & ERP suite (against running `:3000`): `npm run test:pentest`
+- Node 26 LTS is required (`engines` is `>=26.0.0`; `.nvmrc`/`.node-version` pin it).
 
 ## 3. Directory Map
 
@@ -54,4 +65,4 @@ Read `HANDOFF.md` and `PROGRESS.json` at the start of any continuation session f
 - `src/brand/` — `tokens.css`, `BrandLogo.tsx`, `index.ts`
 - `src/components/` — Storefront UI + `ConciergeChatWidget.tsx`
 - `src/admin/` — Isolated Admin ERP (`AdminApp.tsx`, `ErpAnalyticsView.tsx`, `ProductManagerView.tsx`, `KnowledgeBaseView.tsx`, `SecurityView.tsx`)
-- `tests/pentest.ts` — 14-check OWASP, RBAC, CSRF, upload, RAG, and ERP verification suite
+- `tests/pentest.ts` — 28-check OWASP, origin-bypass, rate-limit, token-exposure, CSRF, CSV-injection, upload, RAG, and ERP verification suite (it creates fixtures and cleans them up itself)
