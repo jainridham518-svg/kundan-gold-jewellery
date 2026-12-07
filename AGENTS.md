@@ -1,0 +1,57 @@
+# AGENTS.md — Kundan Gold Workspace Guide (Freebuff)
+
+This repository is the full-stack **Kundan Gold** jewellery storefront, isolated Private Admin ERP Portal, and lifetime-free zero-API-call local RAG backend for **Kundan Gold** (Sai Gaurav C-1, Shop No-7, Near Sai Sagar Hotel, Sai Chowk, Kalyan West - 421301, Maharashtra).
+
+Read `HANDOFF.md` and `PROGRESS.json` at the start of any continuation session for exact milestone status and remaining deployment/verification work.
+
+## 1. Locked Architecture & User Decisions (Do Not Violate)
+
+1. **No `/admin` on the Public Storefront**:
+   - The public Customer Storefront (`index.html` -> `src/main.tsx` -> `src/App.tsx`, built to `dist/`) MUST NEVER contain `/admin` routes, `AdminPortal` code, or staff login links.
+   - The Admin ERP Portal is a completely separate build (`admin.html` -> `src/admin-main.tsx` -> `src/admin/AdminApp.tsx`, built to `dist-admin/` via `vite.admin.config.ts`).
+   - Locally (`APP_MODE=dual`), Storefront + API run on `http://localhost:3000` and Isolated Admin ERP runs on `http://localhost:3001`.
+   - In production, deploy them as separate services/origins (`APP_MODE=storefront`/`api` vs `APP_MODE=admin`).
+
+2. **Utmost Security on Admin ERP (`server/auth.ts`)**:
+   - Origin allowlist (`enforceAdminOrigin`) blocks `/api/admin/*` requests originating from the public storefront.
+   - Owner + Staff RBAC (`role: 'owner' | 'staff'`). Only `owner` can delete products, change metal rates, delete KB docs, manage users, or read audit logs.
+   - `HttpOnly` cookie (`kg_admin_sid`) + `X-CSRF-Token` double-submit header on all mutating admin endpoints + User-Agent session binding + persistent SQLite brute-force lockouts (`auth_rate_limits`) + immutable `audit_logs`.
+   - RFC 6238 TOTP 2FA (`otpauth` + locally generated `qrcode` SVG) + one-time recovery codes.
+   - Direct image uploads (`POST /api/admin/upload`) verify actual JPEG/PNG/WebP magic bytes and save to `data/uploads/`.
+   - Initial bootstrap credentials (never commit `data/`): generated on first boot into `data/.initial-credentials.json` unless overridden via env vars.
+
+3. **Zero-API-Call Lifetime-Free Hybrid Local RAG (`server/rag.ts`)**:
+   - Uses local quantized ONNX embeddings (`@huggingface/transformers`, `Xenova/all-MiniLM-L6-v2`, cached in `data/hf-cache/`) + BM25 lexical scoring with Indian-jewellery/Hinglish synonyms + live SQLite grounding (`products`, `rate_settings`, `Asia/Kolkata` store hours).
+   - Zero external LLM or embedding API calls. Gracefully falls back to BM25 if ONNX memory is constrained.
+   - Admin Portal (`src/admin/KnowledgeBaseView.tsx`) supports uploading `.pdf` (`pdf-parse` `PDFParse` class), `.txt`, `.md`, `.csv`, and typed FAQs, inspecting chunks, re-indexing, and testing in a sandbox.
+
+4. **Uniform Brand Package (`src/brand/`) & Anti-AI-Slop Rules**:
+   - **Palette**: Warm Ivory `#FAF8F4` (60% canvas), Alabaster `#FFFFFF`, Linen `#F3EFE6`, Obsidian Ink `#1C1917` (30% structure), Heritage Maroon `#7D1922` (sampled from actual Kalyan West storefront sign), Antique 22K Gold `#B5862A` (10% accents).
+   - **Typography**: `Cormorant Garamond`, `Cinzel`, `Plus Jakarta Sans` (`tabular-nums`), `Noto Sans Devanagari` (`कुंदन गोल्ड`).
+   - **Vector Logo**: Use `<BrandLogo />` / `<BrandMonogramSVG />` from `src/brand/BrandLogo.tsx` and `/favicon.svg`.
+   - **Strict Visual Rules**: ZERO emojis anywhere in UI, ZERO decorative gradients (`bg-gradient-*`), ZERO gratuitous `hover:scale` / dark card overlays, descriptive `alt` text on every image.
+   - **Storefront Pricing**: Keep product cards clean ("Enquire for today's live showroom rate" + WhatsApp/Bag); compute live ₹ totals (metal + making % + 3% GST) in Cart/Checkout and Admin ERP.
+   - **Live Rates**: `TodayRatesWidget.tsx` always fetches `/api/rates` first so Admin manual rate overrides reflect immediately on the storefront.
+
+5. **Real Core Commerce + Inventory ERP (No Dummy Numbers)**:
+   - Every KPI, chart, inventory valuation, order status, and chatbot metric in `src/admin/ErpAnalyticsView.tsx` comes directly from live SQLite queries in `GET /api/admin/erp-analytics`. Do NOT re-add printable GST invoices or Customer CRM unless explicitly asked.
+
+## 2. Key Commands (Windows PowerShell)
+
+- Typecheck: `npm run lint`
+- Build Storefront + Isolated Admin: `npm run build:all`
+- Run dual production server locally (Storefront `:3000`, Admin `:3001`):
+  `$env:NODE_ENV="production"; $env:APP_MODE="dual"; npx tsx server.ts`
+- Run security & ERP suite (against running `:3000`): `npm run test:pentest`
+
+## 3. Directory Map
+
+- `server.ts` — Express dual/modular server (`dual` | `api` | `storefront` | `admin`)
+- `server/db.ts` — SQLite schema, migrations, credentials bootstrap, `logAuditEvent`
+- `server/auth.ts` — Origin isolation, HttpOnly + CSRF sessions, TOTP 2FA, RBAC, persistent rate limits
+- `server/rag.ts` — Local MiniLM + BM25 hybrid RAG, PDF/text chunker, live DB grounding
+- `server/api.ts` — Public + hardened `/api/admin/*` endpoints, magic-byte upload, CSV exports
+- `src/brand/` — `tokens.css`, `BrandLogo.tsx`, `index.ts`
+- `src/components/` — Storefront UI + `ConciergeChatWidget.tsx`
+- `src/admin/` — Isolated Admin ERP (`AdminApp.tsx`, `ErpAnalyticsView.tsx`, `ProductManagerView.tsx`, `KnowledgeBaseView.tsx`, `SecurityView.tsx`)
+- `tests/pentest.ts` — 14-check OWASP, RBAC, CSRF, upload, RAG, and ERP verification suite

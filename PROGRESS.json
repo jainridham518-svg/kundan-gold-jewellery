@@ -1,0 +1,82 @@
+{
+  "project_name": "kundan-gold",
+  "version": "2.0.0",
+  "current_milestone": 6,
+  "milestones": [
+    {
+      "id": 1,
+      "title": "Codebase Audit & Uniform Brand Package",
+      "status": "COMPLETED",
+      "deliverables": [
+        "src/brand/tokens.css",
+        "src/brand/BrandLogo.tsx",
+        "src/brand/index.ts",
+        "public/favicon.svg"
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Hardened Backend DB, Auth, Origin Isolation & ERP APIs",
+      "status": "COMPLETED",
+      "deliverables": [
+        "server/db.ts",
+        "server/auth.ts",
+        "server/api.ts",
+        "server/seed.ts",
+        "server.ts"
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Zero-API Lifetime-Free Hybrid Local RAG Engine",
+      "status": "COMPLETED",
+      "deliverables": [
+        "server/rag.ts",
+        "POST /api/chat",
+        "Admin KB endpoints (/api/admin/kb/*)"
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Customer Storefront Editorial Redesign & Concierge Widget",
+      "status": "COMPLETED",
+      "deliverables": [
+        "src/App.tsx",
+        "src/components/*",
+        "src/components/ConciergeChatWidget.tsx"
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Isolated Private Admin ERP Portal Build",
+      "status": "COMPLETED",
+      "deliverables": [
+        "admin.html",
+        "vite.admin.config.ts",
+        "src/admin-main.tsx",
+        "src/admin/AdminApp.tsx",
+        "src/admin/ErpAnalyticsView.tsx",
+        "src/admin/ProductManagerView.tsx",
+        "src/admin/KnowledgeBaseView.tsx",
+        "src/admin/SecurityView.tsx"
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Build, Security Suite & Visual Browser Verification",
+      "status": "COMPLETED",
+      "notes": "tsc --noEmit PASSED, npm run build:all PASSED, 14/14 pentest checks PASSED. 3 leftover 'PenTest' orders deleted from data/kundan.db (4 real orders remain). Dual production server verified: :3000 storefront (live OroPocket rates, 20 products) and :3001 isolated Admin ERP (owner login, live ERP analytics). 390px viewport: no horizontal overflow, no /admin link in the storefront bundle, no emoji found. Screenshots captured to qa/.",
+      "tests_passed": 14,
+      "tests_failed": 0
+    },
+    {
+      "id": 7,
+      "title": "Live Cloud Hosting (Storefront, Isolated Admin ERP, Backend) & Credentials Handoff",
+      "status": "IN_PROGRESS",
+      "notes": "Railway CLI 5.77.2 installed globally. Dockerfile now builds both bundles (build:all) and .dockerignore excludes dist-admin, data/hf-cache, data/uploads and env files. Awaiting user approval of the Railway device-login code, then: 2 services (storefront+api with volume at /app/data, isolated admin with API_UPSTREAM_URL), fresh SESSION_SECRET + owner/staff passwords, live smoke tests."
+    }
+  ],
+  "blockers": [
+    "Railway CLI not yet authenticated: `railway login --browserless` is waiting for approval of code LBRQ-BTDQ at https://railway.com/activate. A Railway plan that allows a persistent volume is also required."
+  ]
+}

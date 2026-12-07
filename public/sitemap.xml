@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Kundan Gold (Kalyan West) - XML Sitemap
+  TODO(domain): replace REPLACE-WITH-YOUR-DOMAIN with the live production domain
+  (for example https://kundangold.in) once it is connected, then submit this file
+  in Google Search Console.
+
+  The storefront is a single-page app: in-app views (#gold, #rates, #gallery,
+  #product/<id>) are fragments of the same URL, so search engines index the
+  single entry below. Add per-view <url> entries only after the views get real
+  paths under their own URL.
+-->
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>https://REPLACE-WITH-YOUR-DOMAIN/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>1.0</priority>
+  </url>
+</urlset>

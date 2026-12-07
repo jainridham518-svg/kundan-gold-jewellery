@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+
+# Kundan Gold Kalyan West - Robots.txt
+# TODO(domain): replace REPLACE-WITH-YOUR-DOMAIN below and in sitemap.xml with the
+# live production domain (for example kundangold.in) once it is connected.
+Sitemap: https://REPLACE-WITH-YOUR-DOMAIN/sitemap.xml

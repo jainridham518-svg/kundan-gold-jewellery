@@ -1,0 +1,15 @@
+node_modules
+dist
+dist-admin
+.git
+data/*.db*
+data/hf-cache
+data/uploads
+.env
+.env.local
+qa
+public/assets/aistudio
+data/.initial-credentials.json
+data/.runtime-secret*
+data/.render-secrets.txt
+

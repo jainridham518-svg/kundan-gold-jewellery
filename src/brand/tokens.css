@@ -1,0 +1,129 @@
+/* ==========================================================================
+   KUNDAN GOLD — UNIFORM BRAND DESIGN SYSTEM
+   Derived from the official KG Diamond Monogram & Kalyan West Showroom
+   60% Warm Ivory Canvas | 30% Obsidian Ink & Linen | 10% Heritage Maroon & 22K Gold
+   ========================================================================== */
+
+:root {
+  /* Typography Families */
+  --kg-font-display: 'Cormorant Garamond', 'Cinzel', Georgia, serif;
+  --kg-font-serif: 'Cinzel', 'Cormorant Garamond', Georgia, serif;
+  --kg-font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --kg-font-devanagari: 'Noto Sans Devanagari', 'Plus Jakarta Sans', sans-serif;
+
+  /* 60% Dominant Base — Warm Ivory & Alabaster */
+  --kg-ivory: #FAF8F4;
+  --kg-surface: #FFFFFF;
+  --kg-linen: #F3EFE6;
+  --kg-hairline: #E5DDD0;
+  --kg-hairline-strong: #D4C8B4;
+
+  /* 30% Structural Ink & Obsidian */
+  --kg-ink: #1C1917;
+  --kg-ink-secondary: #44403C;
+  --kg-ink-muted: #6B635B;
+  --kg-obsidian: #181412;
+  --kg-obsidian-card: #241E1B;
+
+  /* 10% Sovereign Heritage Accents (Storefront Maroon + 22K Antique Gold) */
+  --kg-maroon: #7D1922;
+  --kg-maroon-deep: #5E1118;
+  --kg-maroon-wash: #F9EFF0;
+  --kg-gold: #B5862A;
+  --kg-gold-text: #865F14; /* >= 4.9:1 contrast on #FAF8F4 and #FFFFFF */
+  --kg-gold-light: #D4AF61;
+  --kg-gold-wash: #FBF6EA;
+
+  /* Semantic Status (Muted, high-contrast) */
+  --kg-success: #166534;
+  --kg-success-bg: #F0FDF4;
+  --kg-danger: #991B1B;
+  --kg-danger-bg: #FEF2F2;
+  --kg-warning: #92400E;
+  --kg-warning-bg: #FFFBEB;
+
+  /* Fluid Type Scale */
+  --kg-text-body: clamp(0.9375rem, 0.91rem + 0.12vw, 1rem);
+  --kg-text-h3: clamp(1.125rem, 1.04rem + 0.35vw, 1.375rem);
+  --kg-text-h2: clamp(1.5rem, 1.32rem + 0.75vw, 2.125rem);
+  --kg-text-h1: clamp(2.125rem, 1.7rem + 1.6vw, 3.25rem);
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    background-color: var(--kg-ivory);
+    color: var(--kg-ink);
+    overflow-x: hidden;
+    max-width: 100vw;
+    width: 100%;
+  }
+
+  body {
+    font-family: var(--kg-font-sans);
+    font-size: var(--kg-text-body);
+    color: var(--kg-ink);
+    background-color: var(--kg-ivory);
+    overflow-x: hidden;
+    max-width: 100vw;
+    width: 100%;
+    position: relative;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1, h2, h3, h4, .font-heading {
+    font-family: var(--kg-font-display);
+    color: var(--kg-ink);
+    letter-spacing: -0.01em;
+  }
+
+  .font-serif-crest {
+    font-family: var(--kg-font-serif);
+    letter-spacing: 0.08em;
+  }
+
+  .font-devanagari {
+    font-family: var(--kg-font-devanagari);
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--kg-maroon);
+    outline-offset: 2px;
+  }
+}
+
+/* Hairline Editorial Divider */
+.kg-divider {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.kg-divider::before,
+.kg-divider::after {
+  content: "";
+  height: 1px;
+  flex: 1;
+  background-color: var(--kg-hairline);
+}
+
+/* Disciplined Scrollbar */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: var(--kg-ivory);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--kg-hairline-strong);
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--kg-gold);
+}
