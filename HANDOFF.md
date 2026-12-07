@@ -9,9 +9,9 @@ All core engineering work is implemented and verified at the TypeScript, build, 
   - Storefront bundle: `dist/` (zero `/admin` code or routes)
   - Isolated Admin ERP bundle: `dist-admin/` (`admin.html`)
 - **Precompiled server**: `npm run build:server` — **PASSED** (`server.js`, started with `node`)
-- **Security & ERP Penetration Suite**: `npm run test:pentest` — **28/28 PASSED** against a running server
+- **Security & ERP Penetration Suite**: `npm run test:pentest` — **29/29 PASSED** against a running server
 
-### What the 28 checks cover
+### What the 29 checks cover
 
 - SQL injection neutralisation (query string, path parameter, login)
 - Origin isolation: no `Origin`/`Sec-Fetch-Site` (**403**), `Sec-Fetch-Site: cross-site` (**403**), untrusted origin (**403**), public storefront origin (**403**)
@@ -25,6 +25,7 @@ All core engineering work is implemented and verified at the TypeScript, build, 
 - Upload magic-byte rejection, `.json` KB upload rejection, same-origin-only product image paths
 - CSV export neutralises spreadsheet formulas (`'=1+1`)
 - Real SQLite ERP analytics; Owner vs Staff RBAC on audit logs
+- Cancelling an order returns its reserved stock, and re-opening a cancelled order takes it back
 - Rotating `X-Forwarded-For` does **not** reset the login limiter, and failed logins never hard-lock the owner
 - Cross-site and urlencoded public writes are blocked (**403** / **415**)
 

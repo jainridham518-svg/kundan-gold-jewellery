@@ -52,7 +52,7 @@ Read `HANDOFF.md` and `PROGRESS.json` at the start of any continuation session f
   node server.js   # or: npx tsx server.ts for a dev build
   ```
   **`SESSION_SECRET` is mandatory in production mode** (32+ chars). The server refuses to boot without it, because it keys session-token hashing, TOTP-secret encryption and the audit HMAC chain. In development an unset secret is generated once into `data/.dev-session-secret`.
-- Run the 28-check security & ERP suite (against running `:3000`): `npm run test:pentest`
+- Run the 29-check security & ERP suite (against running `:3000`): `npm run test:pentest`
 - Node 26 LTS is required (`engines` is `>=26.0.0`; `.nvmrc`/`.node-version` pin it).
 
 ## 3. Directory Map
@@ -65,4 +65,4 @@ Read `HANDOFF.md` and `PROGRESS.json` at the start of any continuation session f
 - `src/brand/` — `tokens.css`, `BrandLogo.tsx`, `index.ts`
 - `src/components/` — Storefront UI + `ConciergeChatWidget.tsx`
 - `src/admin/` — Isolated Admin ERP (`AdminApp.tsx`, `ErpAnalyticsView.tsx`, `ProductManagerView.tsx`, `KnowledgeBaseView.tsx`, `SecurityView.tsx`)
-- `tests/pentest.ts` — 28-check OWASP, origin-bypass, rate-limit, token-exposure, CSRF, CSV-injection, upload, RAG, and ERP verification suite (it creates fixtures and cleans them up itself)
+- `tests/pentest.ts` — 29-check OWASP, origin-bypass, rate-limit, token-exposure, CSRF, CSV-injection, upload, RAG, and ERP verification suite (it creates fixtures and cleans them up itself)
