@@ -10,3 +10,4 @@ coverage/
 data/*
 !data/.gitkeep
 qa/
+server.js

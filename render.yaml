@@ -10,6 +10,11 @@
 # Render already provides. Build commands force dev dependencies because the Vite
 # build needs them even though Render runs services with NODE_ENV=production.
 #
+# The server is precompiled to plain JavaScript (server.js) during the build and
+# started with `node`, so no TypeScript runner or bundler native binary is ever
+# loaded at runtime. Vite is imported dynamically and only in development, which
+# keeps its native Rolldown/esbuild bindings out of the production process.
+#
 # Both services run on Render's FREE plan, which needs no payment method.
 # Trade-offs of the free plan: the container filesystem is ephemeral, so the SQLite
 # database (products, orders, rate overrides) resets whenever the service restarts or
@@ -23,8 +28,8 @@ services:
     runtime: node
     plan: free
     region: singapore
-    buildCommand: npm install --include=dev --legacy-peer-deps && npm run build:all
-    startCommand: npm start
+    buildCommand: npm install --include=dev --legacy-peer-deps && npm run build:all && npm run build:server
+    startCommand: node server.js
     healthCheckPath: /api/health
     autoDeploy: true
     envVars:
@@ -59,8 +64,8 @@ services:
     runtime: node
     plan: free
     region: singapore
-    buildCommand: npm install --include=dev --legacy-peer-deps && npm run build:all
-    startCommand: npm start
+    buildCommand: npm install --include=dev --legacy-peer-deps && npm run build:all && npm run build:server
+    startCommand: node server.js
     healthCheckPath: /
     autoDeploy: true
     envVars:

@@ -1,6 +1,5 @@
 import express from 'express';
 import cookieParser from 'cookie-parser';
-import { createServer as createViteServer } from 'vite';
 import { initDatabase, db, UPLOADS_DIR } from './server/db.ts';
 import { seedProductsIfEmpty } from './server/seed.ts';
 import { seedDefaultKnowledgeBaseIfEmpty } from './server/rag.ts';
@@ -224,6 +223,8 @@ export async function startServer() {
   if (APP_MODE === 'dual' || APP_MODE === 'storefront') {
     app.use(express.static('public'));
     if (!isProduction) {
+      // Dynamic import: Vite (and its native bundler bindings) must never load in production.
+      const { createServer: createViteServer } = await import('vite');
       const vite = await createViteServer({
         configFile: './vite.config.ts',
         server: { middlewareMode: true, hmr: { port: 24678 } },
@@ -257,6 +258,7 @@ export async function startServer() {
 
     // Proxy /api and /uploads to the primary API server in dual dev/prod mode so Admin cookies stay same-site or cleanly proxied
     if (!isProduction) {
+      const { createServer: createViteServer } = await import('vite');
       const adminVite = await createViteServer({
         configFile: './vite.admin.config.ts',
         server: {
