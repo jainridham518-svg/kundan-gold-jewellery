@@ -144,7 +144,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
               {approxPrice !== null && (
                 <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                  <span className="font-heading text-2xl font-semibold text-[#7D1922] tabular-nums">
+                  <span className="text-xl font-semibold text-[#7D1922] tabular-nums tracking-tight">
                     Approx {formatRupees(approxPrice)}
                   </span>
                   <span className="text-[11px] text-[#6B635B]">

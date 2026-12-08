@@ -91,7 +91,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
       <div className="px-4 pb-4 pt-2 border-t border-[#E5DDD0]/70 space-y-2">
         {approxPrice !== null ? (
           <div>
-            <div className="font-heading text-xl font-semibold text-[#7D1922] tabular-nums">
+            <div className="text-base font-semibold text-[#7D1922] tabular-nums tracking-tight">
               Approx {formatRupees(approxPrice)}
             </div>
             <div className="text-[10px] text-[#6B635B] mt-0.5">
