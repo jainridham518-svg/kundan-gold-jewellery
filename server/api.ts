@@ -136,7 +136,7 @@ const CreateOrderSchema = z.object({
   customerPhone: z.string().trim().regex(/^[0-9+()-\s]{10,20}$/, 'Valid phone number required'),
   customerAddress: z.string().trim().max(500).optional().nullable(),
   items: z.array(OrderItemSchema).min(1, 'At least one product is required').max(10, 'At most 10 products per order'),
-  paymentMethod: z.enum(['showroom', 'upi_advance', 'whatsapp']),
+  paymentMethod: z.enum(['showroom', 'whatsapp']),
   notes: z.string().trim().max(1000).optional().nullable(),
 });
 

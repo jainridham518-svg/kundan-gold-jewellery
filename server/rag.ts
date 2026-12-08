@@ -396,7 +396,7 @@ Kundan Gold provides in-store repair and care services in Kalyan West: broken go
 Making charges vary based on craftsmanship complexity (typically starting from fair local Kalyan West rates on plain bands and chains to detailed artisan rates on antique bridal chokers and temple work). Old gold purity testing and fair exchange value are evaluated transparently in-store.
 
 # Online Reservation & Payment Methods
-When placing a reservation request on our website, you can choose Pay & Collect at Showroom, UPI Advance Lock (verified directly with the shop before payment), or Confirm via WhatsApp. Final billing is always locked to the confirmed weight and prevailing showroom rate.`,
+When placing a reservation request on our website, you can choose Pay & Collect at Showroom or Confirm via WhatsApp. No advance payment is collected online. Final billing is always locked to the confirmed weight and prevailing showroom rate.`,
     },
   ];
 
@@ -505,7 +505,7 @@ const POLICY_RULES: PolicyRule[] = [
   {
     intent: 'payment_options',
     pattern: /\b(emi|card|cards|credit card|debit card|upi|gpay|google pay|phonepe|paytm|net banking|payment|payments)\b/i,
-    answer: `Website reservations can be settled by paying and collecting at the showroom, by a UPI advance once the shop verifies the amount, or by confirming on WhatsApp. I can't confirm EMI, card or net-banking options from chat - the showroom on ${SHOWROOM_CONTACT} will tell you exactly what it accepts.`,
+    answer: `Reservations placed on the website collect no advance: you either pay and collect at the showroom after the team verifies weight, rate and availability, or confirm the details on WhatsApp first. I can't confirm EMI, card, UPI or net-banking options from chat - the showroom on ${SHOWROOM_CONTACT} will tell you exactly what it accepts at the counter.`,
   },
   {
     intent: 'appointment_policy',

@@ -24,7 +24,7 @@ export const CartModal: React.FC = () => {
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerAddress, setCustomerAddress] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<'showroom' | 'upi_advance' | 'whatsapp'>('showroom');
+  const [paymentMethod, setPaymentMethod] = useState<'showroom' | 'whatsapp'>('showroom');
   const [notes, setNotes] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -332,7 +332,6 @@ export const CartModal: React.FC = () => {
                   className="w-full px-3 py-2 text-xs bg-[#FAF8F4] border border-[#D4C8B4] rounded-md"
                 >
                   <option value="showroom">Pay &amp; Collect at Showroom (Sai Chowk)</option>
-                  <option value="upi_advance">UPI Advance Lock (Verified by Staff)</option>
                   <option value="whatsapp">Confirm via WhatsApp First</option>
                 </select>
               </div>
