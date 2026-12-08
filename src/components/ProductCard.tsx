@@ -4,6 +4,7 @@ import { Product } from '../types.ts';
 import { getProductPriceWhatsAppUrl } from '../data/businessInfo.ts';
 import { ProductImage } from './ProductImage.tsx';
 import { useCart } from '../context/CartContext.tsx';
+import { approxMetalValue, formatRupees, useShowroomRates } from '../lib/metalValue.ts';
 
 interface ProductCardProps {
   product: Product;
@@ -17,6 +18,8 @@ export const ProductCard: React.FC<ProductCardProps> = ({
 }) => {
   const whatsappUrl = getProductPriceWhatsAppUrl(product.name, product.id);
   const { addToCart } = useCart();
+  const rates = useShowroomRates();
+  const approxPrice = approxMetalValue(product.weightInGrams, product.metal, product.purity, rates);
 
   const primaryAlt =
     product.imageAlts?.[0] ||
@@ -86,9 +89,20 @@ export const ProductCard: React.FC<ProductCardProps> = ({
       </div>
 
       <div className="px-4 pb-4 pt-2 border-t border-[#E5DDD0]/70 space-y-2">
-        <div className="text-[11px] text-[#6B635B] font-medium">
-          Enquire for today&apos;s live showroom rate
-        </div>
+        {approxPrice !== null ? (
+          <div>
+            <div className="font-heading text-xl font-semibold text-[#7D1922] tabular-nums">
+              Approx {formatRupees(approxPrice)}
+            </div>
+            <div className="text-[10px] text-[#6B635B] mt-0.5">
+              {product.purity} {product.metal} metal value &middot; making charges &amp; GST extra
+            </div>
+          </div>
+        ) : (
+          <div className="text-[11px] text-[#6B635B] font-medium">
+            Enquire for today&apos;s live showroom rate
+          </div>
+        )}
         <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
