@@ -26,7 +26,8 @@ const CONTENT_SECURITY_POLICY = [
   "base-uri 'self'",
   "form-action 'self'",
   "frame-ancestors 'none'",
-  "frame-src 'none'",
+  // The showroom location panel embeds Google Maps; nothing else may be framed.
+  "frame-src https://www.google.com https://maps.google.com",
   "worker-src 'self'",
   "manifest-src 'self'",
 ].join('; ');

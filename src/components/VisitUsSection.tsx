@@ -163,12 +163,14 @@ export const VisitUsSection: React.FC<VisitUsSectionProps> = ({ onOpenBookVisit 
                 </a>
               </div>
               <iframe
-                title="Kundan Gold Showroom Location Map"
+                title="Kundan Gold showroom on Google Maps, Sai Gaurav C-1 Shop No-7, Sai Chowk, Kalyan West"
                 width="100%"
                 height="100%"
                 className="w-full flex-1 border-0 min-h-[210px]"
                 loading="lazy"
-                src={`https://www.openstreetmap.org/export/embed.html?bbox=73.1327835%2C19.2498107%2C73.1467835%2C19.2598107&layer=mapnik&marker=${BUSINESS_INFO.coordinates.lat}%2C${BUSINESS_INFO.coordinates.lng}`}
+                referrerPolicy="no-referrer-when-downgrade"
+                allowFullScreen
+                src={`https://www.google.com/maps/embed?origin=mfe&pb=!1m3!2m1!1s${BUSINESS_INFO.coordinates.lat},${BUSINESS_INFO.coordinates.lng}!6i17!3m1!1sen!5m1!1sen`}
               />
             </div>
           </div>
