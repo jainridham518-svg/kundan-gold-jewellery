@@ -1,7 +1,7 @@
 {
   "project_name": "kundan-gold",
-  "version": "2.0.0",
-  "current_milestone": 6,
+  "version": "2.1.0",
+  "current_milestone": 8,
   "milestones": [
     {
       "id": 1,
@@ -72,11 +72,34 @@
     {
       "id": 7,
       "title": "Live Cloud Hosting (Storefront, Isolated Admin ERP, Backend) & Credentials Handoff",
-      "status": "IN_PROGRESS",
-      "notes": "Railway CLI 5.77.2 installed globally. Dockerfile now builds both bundles (build:all) and .dockerignore excludes dist-admin, data/hf-cache, data/uploads and env files. Awaiting user approval of the Railway device-login code, then: 2 services (storefront+api with volume at /app/data, isolated admin with API_UPSTREAM_URL), fresh SESSION_SECRET + owner/staff passwords, live smoke tests."
+      "status": "COMPLETED",
+      "notes": "Hosted on Render free plan from the new clean repo jainridham518-svg/kundan-gold-jewellery via render.yaml (two native-Node services, auto-deploy from main). Live: https://kundan-gold.onrender.com (storefront + API) and https://kundan-gold-admin.onrender.com (private ERP). Curl-verified /api/health (db ok, externalApiCalls 0), /, /api/rates, /api/products; admin origin 200. Origin isolation verified live: storefront Origin -> 403 on /api/admin/*, and admin host with storefront Origin -> 403 on login. Railway was abandoned in favour of Render.",
+      "deliverables": [
+        "render.yaml",
+        "server.js bundle",
+        "data/.render-secrets.txt (gitignored)"
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Owner Alerts, Showroom-Accurate Pricing & Concierge Policy Layer",
+      "status": "COMPLETED",
+      "notes": "Owner alerts (server/notify.ts): every booking and reservation posts a Twilio WhatsApp message with SMS fallback to ADMIN_ALERT_PHONE, listing each selected item (SKU, purity, weight, qty). Non-blocking and a no-op when unconfigured; dry-run verified locally with ADMIN_ALERT_DRY_RUN=1 (booking 201, order 201, fixtures deleted and stock restored). Concierge: coded POLICY_RULES/matchPolicyRule in server/rag.ts gate rates and KB retrieval so policy answers (returns, exchange, repair, delivery, payment, appointments, contact, making charges) come from showroom-confirmed facts. Storefront pricing revised on user instruction: approximate metal value on cards and detail (src/lib/metalValue.ts, live rate x purity x weight, no making % or GST), reservation bag and checkout show no total, and the online/advance payment option was removed from the form, the order schema and the assistant answer. Location map fixed: CSP frame-src now allows google.com/maps.google.com and the panel embeds Google Maps for the showroom coordinates. Checks: lint, build:all, build:server all pass; map verified in production server locally (iframe 200, tiles rendered, no CSP violation).",
+      "deliverables": [
+        "server/notify.ts",
+        "server/rag.ts (POLICY_RULES)",
+        "src/lib/metalValue.ts",
+        "src/components/ProductCard.tsx",
+        "src/components/ProductDetailModal.tsx",
+        "src/components/CartModal.tsx",
+        "src/components/VisitUsSection.tsx",
+        "server.ts (CSP frame-src)"
+      ]
     }
   ],
   "blockers": [
-    "Railway CLI not yet authenticated: `railway login --browserless` is waiting for approval of code LBRQ-BTDQ at https://railway.com/activate. A Railway plan that allows a persistent volume is also required."
+    "No TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN / TWILIO_WHATSAPP_FROM / TWILIO_SMS_FROM have been provided, so no owner alert has ever been delivered; delivery is unverified end to end until the credentials are set in Render and the owner joins the WhatsApp sandbox.",
+    "Render free plan has ephemeral SQLite: products, orders, rate overrides, seeded KB text and audit history reset on every deploy or restart until a persistent disk is mounted at /app/data.",
+    "Old repo jainridham518-svg/Kundan-gold still exists; the gh token lacks delete_repo, so it must be deleted from the GitHub web UI."
   ]
 }
