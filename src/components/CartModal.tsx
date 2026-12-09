@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
   X,
   Trash2,
@@ -24,15 +24,11 @@ export const CartModal: React.FC = () => {
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerAddress, setCustomerAddress] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<'showroom' | 'upi_advance' | 'whatsapp'>('showroom');
+  const [paymentMethod, setPaymentMethod] = useState<'showroom' | 'whatsapp'>('showroom');
   const [notes, setNotes] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [confirmedOrder, setConfirmedOrder] = useState<PlacedOrder | null>(null);
-
-  // Live rates for exact cart estimate matching server
-  const [gold24k, setGold24k] = useState(8650);
-  const [silver999, setSilver999] = useState(98.5);
 
   // Order Tracker state
   const [trackOrderId, setTrackOrderId] = useState('');
@@ -41,53 +37,9 @@ export const CartModal: React.FC = () => {
   const [trackError, setTrackError] = useState('');
   const [trackLoading, setTrackLoading] = useState(false);
 
-  useEffect(() => {
-    if (!isCartOpen) return;
-    fetch(apiUrl('/api/rates'))
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (d?.rates?.gold?.k24?.buyPerGram) setGold24k(Number(d.rates.gold.k24.buyPerGram));
-        if (d?.rates?.silver?.fine999?.buyPerGram) setSilver999(Number(d.rates.silver.fine999.buyPerGram));
-      })
-      .catch(() => {});
-  }, [isCartOpen]);
-
   if (!isCartOpen) return null;
 
-  const calculateItemEstimate = (
-    metal: string,
-    purity: string,
-    weightGrams: number,
-    makingPercent: number,
-    qty: number
-  ) => {
-    let gramRate = 0;
-    if (metal === 'Gold') {
-      if (purity === '24K') gramRate = gold24k;
-      else if (purity === '22K') gramRate = (gold24k * 22) / 24;
-      else if (purity === '18K') gramRate = (gold24k * 18) / 24;
-      else gramRate = (gold24k * 22) / 24;
-    } else {
-      gramRate = purity === '999' ? silver999 : silver999 * 0.925;
-    }
-    const base = gramRate * weightGrams;
-    const unit = Math.round(base * (1 + (makingPercent || 12) / 100) * 1.03);
-    return unit * qty;
-  };
-
   const totalGrams = cart.reduce((acc, item) => acc + item.product.weightInGrams * item.quantity, 0);
-  const totalEstimate = cart.reduce(
-    (acc, item) =>
-      acc +
-      calculateItemEstimate(
-        item.product.metal,
-        item.product.purity,
-        item.product.weightInGrams,
-        item.product.makingChargePercent ?? 12,
-        item.quantity
-      ),
-    0
-  );
 
   const handleCheckoutSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -158,7 +110,7 @@ export const CartModal: React.FC = () => {
   };
 
   const handleShareOnWhatsApp = (order: PlacedOrder) => {
-    const text = `Namaste Kundan Gold! I have placed an order reservation on your website.\n\n*Order ID:* ${order.orderId}\n*Customer:* ${order.customerName} (${order.customerPhone})\n*Total Weight:* ${order.totalWeightGrams}g\n*Estimated Total:* ₹${order.totalEstimatedAmount.toLocaleString('en-IN')}\n*Payment Mode:* ${order.paymentMethod.replace('_', ' ').toUpperCase()}\n\nPlease verify design availability and confirm my booking.`;
+    const text = `Namaste Kundan Gold! I have placed an order reservation on your website.\n\n*Order ID:* ${order.orderId}\n*Customer:* ${order.customerName} (${order.customerPhone})\n*Total Weight:* ${order.totalWeightGrams}g\n*Price:* to be confirmed by the showroom on inquiry\n*Payment Mode:* ${order.paymentMethod.replace('_', ' ').toUpperCase()}\n\nPlease verify design availability and confirm my booking.`;
     openWhatsApp(BUSINESS_INFO.whatsappNumber, text);
   };
 
@@ -255,8 +207,8 @@ export const CartModal: React.FC = () => {
                   <div className="text-[#44403C]">
                     Customer: {trackedOrder.customerName} &middot; Weight: {trackedOrder.totalWeightGrams}g
                   </div>
-                  <div className="text-[#1C1917] font-semibold tabular-nums">
-                    Estimated Total: ₹{Number(trackedOrder.totalEstimatedAmount).toLocaleString('en-IN')}
+                  <div className="text-[#1C1917] font-semibold">
+                    Final price is confirmed by the showroom on inquiry.
                   </div>
                   <div className="text-[#6B635B]">
                     Payment Status: {trackedOrder.paymentStatus.replace(/_/g, ' ')}
@@ -273,19 +225,12 @@ export const CartModal: React.FC = () => {
                   <ShoppingBag className="w-10 h-10 text-[#B5862A] mx-auto" />
                   <p className="font-heading text-xl font-semibold text-[#1C1917]">Your reservation bag is empty</p>
                   <p className="text-xs text-[#6B635B] max-w-xs mx-auto">
-                    Add gold or silver designs from the catalogue to lock an indicative rate estimate or reserve for showroom viewing.
+                    Add gold or silver designs from the catalogue to reserve them for showroom viewing and a price enquiry.
                   </p>
                 </div>
               ) : (
                 <div className="space-y-3">
                   {cart.map((item) => {
-                    const est = calculateItemEstimate(
-                      item.product.metal,
-                      item.product.purity,
-                      item.product.weightInGrams,
-                      item.product.makingChargePercent ?? 12,
-                      item.quantity
-                    );
                     return (
                       <div
                         key={item.product.id}
@@ -303,8 +248,8 @@ export const CartModal: React.FC = () => {
                           <div className="text-[11px] text-[#6B635B]">
                             {item.product.purity} {item.product.metal} &middot; {item.product.weightInGrams}g
                           </div>
-                          <div className="text-xs font-bold text-[#7D1922] tabular-nums">
-                            Est. ₹{est.toLocaleString('en-IN')}
+                          <div className="text-[11px] font-semibold text-[#7D1922]">
+                            Price confirmed on inquiry
                           </div>
                           <div className="flex items-center justify-between pt-1">
                             <div className="inline-flex items-center border border-[#D4C8B4] rounded-sm bg-[#FFFFFF]">
@@ -387,7 +332,6 @@ export const CartModal: React.FC = () => {
                   className="w-full px-3 py-2 text-xs bg-[#FAF8F4] border border-[#D4C8B4] rounded-md"
                 >
                   <option value="showroom">Pay &amp; Collect at Showroom (Sai Chowk)</option>
-                  <option value="upi_advance">UPI Advance Lock (Verified by Staff)</option>
                   <option value="whatsapp">Confirm via WhatsApp First</option>
                 </select>
               </div>
@@ -423,10 +367,8 @@ export const CartModal: React.FC = () => {
                   Total Weight: <strong className="tabular-nums">{confirmedOrder.totalWeightGrams}g</strong>
                 </div>
                 <div>
-                  Estimated Total (incl. making &amp; 3% GST):{' '}
-                  <strong className="text-[#7D1922] tabular-nums">
-                    ₹{confirmedOrder.totalEstimatedAmount.toLocaleString('en-IN')}
-                  </strong>
+                  Final price:{' '}
+                  <strong className="text-[#7D1922]">the showroom confirms it on inquiry</strong>
                 </div>
               </div>
               <button
@@ -459,12 +401,12 @@ export const CartModal: React.FC = () => {
               <span className="font-semibold tabular-nums">{totalGrams.toFixed(2)}g</span>
             </div>
             <div className="flex items-center justify-between text-sm font-bold text-[#1C1917]">
-              <span>Estimated Total (incl. 3% GST)</span>
-              <span className="text-[#7D1922] tabular-nums">₹{totalEstimate.toLocaleString('en-IN')}</span>
+              <span>Final Price</span>
+              <span className="text-[#7D1922]">On inquiry</span>
             </div>
             <div className="flex items-center gap-1.5 text-[11px] text-[#6B635B]">
               <ShieldCheck className="w-3.5 h-3.5 text-[#865F14] shrink-0" />
-              <span>Authoritative billing calculated server-side from live showroom rates.</span>
+              <span>The showroom confirms today&apos;s rate and the final amount when you enquire.</span>
             </div>
 
             {step === 'cart' ? (

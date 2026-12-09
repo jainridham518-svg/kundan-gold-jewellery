@@ -14,6 +14,7 @@ import { Product } from '../types.ts';
 import { BUSINESS_INFO, getProductPriceWhatsAppUrl } from '../data/businessInfo.ts';
 import { ProductImage } from './ProductImage.tsx';
 import { useCart } from '../context/CartContext.tsx';
+import { approxMetalValue, formatRupees, useShowroomRates } from '../lib/metalValue.ts';
 
 interface ProductDetailModalProps {
   product: Product | null;
@@ -26,10 +27,13 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   onClose,
   onOpenBookVisit,
 }) => {
+  const rates = useShowroomRates();
+
   if (!product) return null;
 
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const { addToCart } = useCart();
+  const approxPrice = approxMetalValue(product.weightInGrams, product.metal, product.purity, rates);
   const whatsappUrl = getProductPriceWhatsAppUrl(product.name, product.id);
   const currentAlt =
     product.imageAlts?.[activeImageIndex] ||
@@ -137,6 +141,17 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               <p className="text-xs sm:text-sm text-[#44403C] leading-relaxed">
                 {product.description}
               </p>
+
+              {approxPrice !== null && (
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                  <span className="text-xl font-semibold text-[#7D1922] tabular-nums tracking-tight">
+                    Approx {formatRupees(approxPrice)}
+                  </span>
+                  <span className="text-[11px] text-[#6B635B]">
+                    {product.purity} {product.metal} metal value &middot; making charges &amp; GST extra
+                  </span>
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-3 p-4 bg-[#FAF8F4] border border-[#E5DDD0] rounded-md text-xs">
                 <div>

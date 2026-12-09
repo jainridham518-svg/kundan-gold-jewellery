@@ -43,6 +43,7 @@ import {
   indexKnowledgeDocument,
   reindexAllKnowledgeDocuments,
 } from './rag.ts';
+import { buildBookingAlert, buildOrderAlert, sendAdminAlert } from './notify.ts';
 
 export const apiRouter = Router();
 
@@ -135,7 +136,7 @@ const CreateOrderSchema = z.object({
   customerPhone: z.string().trim().regex(/^[0-9+()-\s]{10,20}$/, 'Valid phone number required'),
   customerAddress: z.string().trim().max(500).optional().nullable(),
   items: z.array(OrderItemSchema).min(1, 'At least one product is required').max(10, 'At most 10 products per order'),
-  paymentMethod: z.enum(['showroom', 'upi_advance', 'whatsapp']),
+  paymentMethod: z.enum(['showroom', 'whatsapp']),
   notes: z.string().trim().max(1000).optional().nullable(),
 });
 
@@ -351,6 +352,11 @@ apiRouter.post('/bookings', enforcePublicOrigin, (req: Request, res: Response) =
     VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)
   `).run(id, customerName, customerPhone, date, timeSlot, interest, notes || null, now);
 
+  // Push the appointment to the owner's phone; never blocks or fails the booking.
+  void sendAdminAlert(
+    buildBookingAlert({ id, customerName, customerPhone, date, timeSlot, interest, notes })
+  ).catch((err) => console.warn('[admin-alert] booking alert failed:', err));
+
   return res.status(201).json({
     success: true,
     message: 'Visit request submitted. The showroom will confirm the slot.',
@@ -459,6 +465,20 @@ apiRouter.post('/orders', enforcePublicOrigin, (req: Request, res: Response) => 
     );
   });
   placeOrder();
+
+  // Push the reservation, item by item, to the owner's phone.
+  void sendAdminAlert(
+    buildOrderAlert({
+      orderId,
+      customerName,
+      customerPhone,
+      items: orderItemsDetails,
+      totalWeightGrams: Number(totalWeightGrams.toFixed(2)),
+      totalEstimatedAmount,
+      paymentMethod,
+      notes,
+    })
+  ).catch((err) => console.warn('[admin-alert] order alert failed:', err));
 
   return res.status(201).json({
     success: true,

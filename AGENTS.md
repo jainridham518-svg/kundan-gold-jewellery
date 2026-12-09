@@ -27,17 +27,23 @@ Read `HANDOFF.md` and `PROGRESS.json` at the start of any continuation session f
 3. **Zero-API-Call Lifetime-Free Hybrid Local RAG (`server/rag.ts`)**:
    - Uses local quantized ONNX embeddings (`@huggingface/transformers`, `Xenova/all-MiniLM-L6-v2`, cached in `data/hf-cache/`) + BM25 lexical scoring with Indian-jewellery/Hinglish synonyms + live SQLite grounding (`products`, `rate_settings`, `Asia/Kolkata` store hours).
    - Zero external LLM or embedding API calls. Gracefully falls back to BM25 if ONNX memory is constrained.
+   - There is **no LLM system prompt** in this stack, so fixed showroom policy lives as the coded `POLICY_RULES` table (returns, old-gold exchange, repair, delivery, payment, appointments, hours/contact, making charges, other showroom, availability). `matchPolicyRule()` runs before rate and KB retrieval, so the concierge answers policy from that table and cannot improvise it. Showroom facts always come from `src/data/businessInfo.ts` — never from an unverified public listing.
    - Admin Portal (`src/admin/KnowledgeBaseView.tsx`) supports uploading `.pdf` (`pdf-parse` `PDFParse` class), `.txt`, `.md`, `.csv`, and typed FAQs, inspecting chunks, re-indexing, and testing in a sandbox.
 
 4. **Uniform Brand Package (`src/brand/`) & Anti-AI-Slop Rules**:
    - **Palette**: Warm Ivory `#FAF8F4` (60% canvas), Alabaster `#FFFFFF`, Linen `#F3EFE6`, Obsidian Ink `#1C1917` (30% structure), Heritage Maroon `#7D1922` (sampled from actual Kalyan West storefront sign), Antique 22K Gold `#B5862A` (10% accents).
-   - **Typography**: `Cormorant Garamond`, `Cinzel`, `Plus Jakarta Sans` (`tabular-nums`), `Noto Sans Devanagari` (`कुंदन गोल्ड`).
+   - **Typography**: `Cormorant Garamond`, `Cinzel`, `Plus Jakarta Sans` (`tabular-nums`), `Noto Sans Devanagari` (`कुंदन गोल्ड`). Numeric values (prices, weights, totals) use Plus Jakarta Sans with `tabular-nums`, never the Cormorant display serif.
    - **Vector Logo**: Use `<BrandLogo />` / `<BrandMonogramSVG />` from `src/brand/BrandLogo.tsx` and `/favicon.svg`.
    - **Strict Visual Rules**: ZERO emojis anywhere in UI, ZERO decorative gradients (`bg-gradient-*`), ZERO gratuitous `hover:scale` / dark card overlays, descriptive `alt` text on every image.
-   - **Storefront Pricing**: Keep product cards clean ("Enquire for today's live showroom rate" + WhatsApp/Bag); compute live ₹ totals (metal + making % + 3% GST) in Cart/Checkout and Admin ERP.
-   - **Live Rates**: `TodayRatesWidget.tsx` always fetches `/api/rates` first so Admin manual rate overrides reflect immediately on the storefront.
+   - **Only iframe**: the showroom location panel embeds Google Maps (`https://www.google.com/maps/embed?...`) for the coordinates in `businessInfo.ts`. `server.ts` CSP must keep `frame-src https://www.google.com https://maps.google.com` — with `frame-src 'none'` the map silently renders blank in production. No other third-party frame may be added.
+   - **Storefront Pricing (current, user-directed)**: Product cards and the detail panel show an **approximate metal value** only — the live `/api/rates` per-gram rate for the product's purity (24K as-is, 22K × 22/24, 18K × 18/24, silver 999 as-is, silver 925 × 0.925) multiplied by the weight, rendered as `Approx ₹…` with `metal value · making charges & GST extra` (`src/lib/metalValue.ts`, one shared rates fetch). Do **not** reintroduce a making-charge percentage on the storefront, and do **not** add an online/advance payment option. The reservation bag, checkout and success panel show **no total** ("Final Price — On inquiry"); the showroom confirms the final price. Server-side order valuation (`computeProductValuation` in `server/api.ts`) still computes metal + making + 3% GST internally for ERP records and owner alerts — it must never be rendered to customers.
+   - **Live Rates**: `TodayRatesWidget.tsx` always fetches `/api/rates` first so Admin manual rate overrides reflect immediately on the storefront (the approximate prices read the same endpoint, so an override updates them too).
 
-5. **Real Core Commerce + Inventory ERP (No Dummy Numbers)**:
+5. **Owner Alerts (`server/notify.ts`)**:
+   - `POST /api/bookings` and `POST /api/orders` push a best-effort Twilio WhatsApp message (SMS fallback) to `ADMIN_ALERT_PHONE` listing the customer and **every item they selected** (name, SKU, purity, weight, quantity).
+   - Plain `fetch`, fired after the row is committed, non-blocking: a notification failure must never fail the customer's request. No-op when `TWILIO_*` is unconfigured; `ADMIN_ALERT_DRY_RUN=1` logs the message body instead of sending. Credentials live only in env vars — never in the bundle, `data/`, or the storefront UI.
+
+6. **Real Core Commerce + Inventory ERP (No Dummy Numbers)**:
    - Every KPI, chart, inventory valuation, order status, and chatbot metric in `src/admin/ErpAnalyticsView.tsx` comes directly from live SQLite queries in `GET /api/admin/erp-analytics`. Do NOT re-add printable GST invoices or Customer CRM unless explicitly asked.
 
 ## 2. Key Commands (Windows PowerShell)
@@ -57,12 +63,15 @@ Read `HANDOFF.md` and `PROGRESS.json` at the start of any continuation session f
 
 ## 3. Directory Map
 
-- `server.ts` — Express dual/modular server (`dual` | `api` | `storefront` | `admin`)
+- `server.ts` — Express dual/modular server (`dual` | `api` | `storefront` | `admin`), CSP and security headers
 - `server/db.ts` — SQLite schema, migrations, credentials bootstrap, `logAuditEvent`
 - `server/auth.ts` — Origin isolation, HttpOnly + CSRF sessions, TOTP 2FA, RBAC, persistent rate limits
-- `server/rag.ts` — Local MiniLM + BM25 hybrid RAG, PDF/text chunker, live DB grounding
-- `server/api.ts` — Public + hardened `/api/admin/*` endpoints, magic-byte upload, CSV exports
+- `server/rag.ts` — Local MiniLM + BM25 hybrid RAG, coded `POLICY_RULES`, PDF/text chunker, live DB grounding
+- `server/api.ts` — Public + hardened `/api/admin/*` endpoints, server-side order valuation, magic-byte upload, CSV exports
+- `server/notify.ts` — Twilio WhatsApp/SMS owner alerts for bookings and reservations (`ADMIN_ALERT_DRY_RUN`)
 - `src/brand/` — `tokens.css`, `BrandLogo.tsx`, `index.ts`
+- `src/lib/` — `api.ts` (`apiUrl`/`mediaUrl`), `metalValue.ts` (approximate metal price + shared rates fetch)
 - `src/components/` — Storefront UI + `ConciergeChatWidget.tsx`
 - `src/admin/` — Isolated Admin ERP (`AdminApp.tsx`, `ErpAnalyticsView.tsx`, `ProductManagerView.tsx`, `KnowledgeBaseView.tsx`, `SecurityView.tsx`)
 - `tests/pentest.ts` — 29-check OWASP, origin-bypass, rate-limit, token-exposure, CSRF, CSV-injection, upload, RAG, and ERP verification suite (it creates fixtures and cleans them up itself)
+- `render.yaml` — Render blueprint: `kundan-gold` (storefront + API) and `kundan-gold-admin` (isolated ERP)

@@ -1,7 +1,7 @@
 {
   "project_name": "kundan-gold",
-  "version": "2.0.0",
-  "current_milestone": 6,
+  "version": "2.1.0",
+  "current_milestone": 8,
   "milestones": [
     {
       "id": 1,
@@ -73,27 +73,41 @@
       "id": 7,
       "title": "Live Cloud Hosting (Storefront, Isolated Admin ERP, Backend) & Credentials Handoff",
       "status": "COMPLETED",
-      "notes": "Deployed on Render via render.yaml (two native Node services: kundan-gold with APP_MODE=storefront and kundan-gold-admin with APP_MODE=admin). Both live URLs verified (https://kundan-gold.onrender.com and https://kundan-gold-admin.onrender.com)."
+      "notes": "Hosted on Render free plan from jainridham518-svg/kundan-gold-jewellery via render.yaml (two native-Node services, auto-deploy from main). Live: https://kundan-gold.onrender.com (storefront + API) and https://kundan-gold-admin.onrender.com (private ERP). Origin isolation verified live: storefront Origin -> 403 on /api/admin/*, and admin host with storefront Origin -> 403 on login. Railway was abandoned in favour of Render.",
+      "deliverables": [
+        "render.yaml",
+        "server.js bundle",
+        "data/.render-secrets.txt (gitignored)"
+      ]
     },
     {
       "id": 8,
-      "title": "UI Polish: Chain Loader, Honest Action States, Image States, Docs",
+      "title": "Owner Alerts, Showroom-Accurate Pricing & Concierge Policy Layer",
       "status": "COMPLETED",
-      "notes": "Added BrandLoader (gold-chain infinity, reduced-motion safe) and used it in the rates refresh, concierge wait, booking submit and custom-enquiry submit. Rates widget now explains the exact estimate formula and separates loading from unavailable. Product images have loading, loaded, missing and failed states. Booking success copy now says request submitted, not appointment scheduled; modal hooks-order bug fixed, Escape and focus handled. CSP allows only the OpenStreetMap showroom frame. README rewritten without the stale Gemini AI Studio text. Verified in this run: npm run lint PASSED, npm run build:all PASSED, npm run build:server PASSED, npm run test:pentest 29/29 PASSED against a dual-mode production server, browser check at 1440x900 and 390x844 with no horizontal overflow (scrollWidth 384 = clientWidth 384).",
-      "tests_passed": 29,
-      "tests_failed": 0
+      "notes": "Owner alerts (server/notify.ts), coded POLICY_RULES/matchPolicyRule in server/rag.ts, approximate metal value on cards and detail (src/lib/metalValue.ts), inquiry-only bag/checkout without online advance payment, and Google Maps showroom embed.",
+      "deliverables": [
+        "server/notify.ts",
+        "server/rag.ts (POLICY_RULES)",
+        "src/lib/metalValue.ts",
+        "src/components/ProductCard.tsx",
+        "src/components/ProductDetailModal.tsx",
+        "src/components/CartModal.tsx",
+        "src/components/VisitUsSection.tsx",
+        "server.ts (CSP frame-src)"
+      ]
     },
     {
       "id": 9,
-      "title": "Master Brief Parity: Concierge Header Contrast, Mobile Footer Clearance, RAG Identity & Branch Guards",
+      "title": "UI Polish: BrandLoader, Concierge Header Contrast, Mobile Footer Clearance & RAG Identity Guards",
       "status": "COMPLETED",
-      "notes": "Fixed ConciergeChatWidget dark header heading contrast (text-[#FAF8F4]), increased mobile footer bottom padding (pb-32) to clear the floating Showroom Assistant button, added assistant_identity and branch_clarification intents in server/rag.ts, and reconciled kundan-gold-deploy/SKILL.md with render.yaml. Verified with npm run lint, npm run build:all, npm run build:server, and npm run test:pentest (29/29 PASSED).",
+      "notes": "Added BrandLoader (gold-chain infinity, reduced-motion safe) in rates refresh, concierge wait, booking submit and custom-enquiry submit; fixed ConciergeChatWidget dark header heading contrast (text-[#FAF8F4]); increased mobile footer bottom padding (pb-32) to clear the floating Showroom Assistant button; added assistant_identity and branch_clarification intents in server/rag.ts; reconciled kundan-gold-deploy/SKILL.md and README.md with render.yaml.",
       "tests_passed": 29,
       "tests_failed": 0
     }
   ],
   "blockers": [
-    "Render free-plan filesystem is ephemeral: SQLite database (data/kundan.db), uploads (data/uploads/), and rate overrides reset on restart/redeploy until a paid Render starter instance + persistent disk at /app/data is configured.",
-    "Owner verification pending: confirm contact details (+91 80971 51843, Sai Chowk address, hours), Twilio credentials for owner alerts, and seed catalogue/policy wording."
+    "No TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN / TWILIO_WHATSAPP_FROM / TWILIO_SMS_FROM have been provided, so no owner alert has ever been delivered; delivery is unverified end to end until the credentials are set in Render and the owner joins the WhatsApp sandbox.",
+    "Render free plan has ephemeral SQLite: products, orders, rate overrides, seeded KB text and audit history reset on every deploy or restart until a paid instance + persistent disk is mounted at /app/data.",
+    "Owner verification pending: confirm contact details (+91 80971 51843, Sai Chowk address, hours), seed catalogue/policy wording, and showroom photos."
   ]
 }

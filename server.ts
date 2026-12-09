@@ -26,8 +26,8 @@ const CONTENT_SECURITY_POLICY = [
   "base-uri 'self'",
   "form-action 'self'",
   "frame-ancestors 'none'",
-  // Only the showroom map frame is allowed; it is a fixed, first-party-configured URL.
-  "frame-src https://www.openstreetmap.org",
+  // The showroom location panel embeds Google Maps; OpenStreetMap is also permitted.
+  "frame-src https://www.google.com https://maps.google.com https://www.openstreetmap.org",
   "worker-src 'self'",
   "manifest-src 'self'",
 ].join('; ');

@@ -396,7 +396,7 @@ Kundan Gold provides in-store repair and care services in Kalyan West: broken go
 Making charges vary based on craftsmanship complexity (typically starting from fair local Kalyan West rates on plain bands and chains to detailed artisan rates on antique bridal chokers and temple work). Old gold purity testing and fair exchange value are evaluated transparently in-store.
 
 # Online Reservation & Payment Methods
-When placing a reservation request on our website, you can choose Pay & Collect at Showroom, UPI Advance Lock (verified directly with the shop before payment), or Confirm via WhatsApp. Final billing is always locked to the confirmed weight and prevailing showroom rate.`,
+When placing a reservation request on our website, you can choose Pay & Collect at Showroom or Confirm via WhatsApp. No advance payment is collected online. Final billing is always locked to the confirmed weight and prevailing showroom rate.`,
     },
   ];
 
@@ -465,6 +465,84 @@ export interface RagQueryResult {
   latencyMs: number;
 }
 
+// ==========================================
+// Honesty Guardrails (showroom-confirmed answers only)
+// ==========================================
+// This concierge is a local retrieval engine, not a salesperson. It may only state what the
+// showroom data actually supports. Anything the shop has to decide (returns, refunds, delivery,
+// payment options, appointments, ownership) is answered as unconfirmed with a direct route to the
+// showroom, so the chat never invents a policy, a price, a slot or an availability claim.
+
+const SHOWROOM_CONTACT = BUSINESS_INFO.displayPhone;
+
+interface PolicyRule {
+  intent: string;
+  pattern: RegExp;
+  answer: string;
+}
+
+const POLICY_RULES: PolicyRule[] = [
+  {
+    intent: 'returns_policy',
+    pattern: /\b(return|returns|refund|refunds|money back|can i exchange)\b/i,
+    answer: `I don't have an approved return or refund policy that I can quote. Please confirm the invoice terms with the showroom before buying - call or WhatsApp ${SHOWROOM_CONTACT}. Made-to-order and customised pieces usually follow separate terms, so it is worth asking about those as well.`,
+  },
+  {
+    intent: 'old_gold_exchange',
+    pattern: /\b(old gold|purana sona|buy back|buyback|exchange|exchange value|swap)\b/i,
+    answer: `Old gold is checked in store: the team tests the purity and works out the exchange value against that day's rate. I can't quote a value from chat, so bring the piece to the showroom at Sai Chowk, Kalyan West, or ask on ${SHOWROOM_CONTACT} how the calculation works before you visit.`,
+  },
+  {
+    intent: 'repair_service',
+    pattern: /\b(repair|repairs|resize|resizing|polish|polishing|solder|soldering|rethread|re-thread|broken|clasp)\b/i,
+    answer: `Repair, resizing and polishing are done in store. Bring the piece to the showroom so it can be inspected; the team confirms whether the work is possible and what it costs. To check before travelling, call or WhatsApp ${SHOWROOM_CONTACT}.`,
+  },
+  {
+    intent: 'delivery_policy',
+    pattern: /\b(deliver|delivery|deliveries|ship|shipping|courier|couriers|dispatch|home delivery)\b/i,
+    answer: `I don't have confirmed delivery details or service areas. Reservations placed on this website are collected at the showroom after the team verifies weight, rate and availability, and any courier arrangement has to be agreed with the shop directly on ${SHOWROOM_CONTACT}.`,
+  },
+  {
+    intent: 'payment_options',
+    pattern: /\b(emi|card|cards|credit card|debit card|upi|gpay|google pay|phonepe|paytm|net banking|payment|payments)\b/i,
+    answer: `Reservations placed on the website collect no advance: you either pay and collect at the showroom after the team verifies weight, rate and availability, or confirm the details on WhatsApp first. I can't confirm EMI, card, UPI or net-banking options from chat - the showroom on ${SHOWROOM_CONTACT} will tell you exactly what it accepts at the counter.`,
+  },
+  {
+    intent: 'appointment_policy',
+    pattern: /\b(appointment|appointments|book a visit|book visit|visit slot|slot|reserve a visit|schedule a visit)\b/i,
+    answer: `I can't open or confirm a slot from chat. The Book a Visit form on this site sends your date, time and the piece you are interested in straight to the showroom, and the team confirms it. You can also call or WhatsApp ${SHOWROOM_CONTACT}.`,
+  },
+  {
+    intent: 'owner_history',
+    pattern: /\b(owner|owners|founder|founded|established|since when|how old is the shop|years in business|shop history)\b/i,
+    answer: `I don't have a verified owner name or founding year that I can quote, and I would rather not guess. The showroom can tell you its own history directly on ${SHOWROOM_CONTACT}.`,
+  },
+  {
+    intent: 'reviews_trust',
+    pattern: /\b(review|reviews|rating|ratings|trust|trusted)\b/i,
+    answer: `I don't have a verified review score in this chat, and public ratings change over time. For a specific piece, ask for the hallmark details and the invoice breakup - the showroom shows both, and that is a better check than any rating.`,
+  },
+  {
+    intent: 'making_charges',
+    pattern: /\b(making charge|making charges|wastage|labour charge|labour charges|labour cost)\b/i,
+    answer: `Making charges depend on the design - plain bands and chains sit at the lower end, detailed bridal and temple work at the higher end. For the exact percentage or amount on one piece, ask the showroom on ${SHOWROOM_CONTACT}; the invoice shows making charges separately from metal value and GST.`,
+  },
+  {
+    intent: 'other_showroom',
+    pattern: /\b(joshi baug|canara bank|giriraj|puspraj|chanakya nagar|station road)\b/i,
+    answer: `This assistant speaks only for Kundan Gold at Sai Gaurav C-1, Shop No-7, Sai Chowk, Kalyan West - not for any similarly named shop near Canara Bank or Joshi Baug. If you meant that other listing, please check its own contact details. For Kundan Gold, the showroom is on ${SHOWROOM_CONTACT}.`,
+  },
+  {
+    intent: 'availability',
+    pattern: /\b(in stock|out of stock|availability|available|do you have|is it available)\b/i,
+    answer: `The catalogue here shows the designs and weights we stock; the showroom confirms availability for a specific piece and size before you visit. To check one now, call or WhatsApp ${SHOWROOM_CONTACT}.`,
+  },
+];
+
+function matchPolicyRule(lowerQuestion: string): PolicyRule | null {
+  return POLICY_RULES.find((rule) => rule.pattern.test(lowerQuestion)) || null;
+}
+
 export async function answerCustomerQuery(
   rawQuestion: string,
   options?: { logQuery?: boolean; liveRatesOverride?: { gold24k: number; silver999: number; source: string } }
@@ -473,11 +551,12 @@ export async function answerCustomerQuery(
   const question = rawQuestion.trim();
   const qLower = question.toLowerCase();
   const qTokens = tokenizeAndExpand(question);
+  const policy = matchPolicyRule(qLower);
 
   // 1. Live Intent Detection
   const asksAssistantIdentity = /\b(who are you|are you a bot|are you human|real person|are you ai|chatbot)\b/i.test(question);
   const asksBranchConfusion = /\b(canara bank|joshi baug|joshibaug)\b/i.test(question);
-  const asksRates = /\b(rate|rates|price|bhav|today|gold rate|silver rate|24k|22k|18k|999|925|gram|10g)\b/i.test(question) ||
+  const asksRates = /\b(rate|rates|price|bhav|gold rate|silver rate|24k|22k|18k|999|925|gram|10g)\b/i.test(question) ||
     qTokens.some((t) => ['rate', 'bhav'].includes(t));
   const asksHoursOrAddress = /\b(open|close|closed|monday|tuesday|sunday|timing|timings|hours|address|location|where|kalyan|sai chowk|phone|whatsapp|contact|instagram)\b/i.test(question);
   const asksProducts = /\b(ring|chain|necklace|choker|earring|jhumka|bangle|kada|pendant|mangalsutra|nath|coin|coins|bar|bars|payal|anklet|bichiya|toe|pooja|thali|idol|bridal|wedding|men|women|kid|kids|baby|nazariya|gold|silver|sona|chandi|show|suggest|looking|gift|grams|gram)\b/i.test(question);
@@ -572,7 +651,7 @@ export async function answerCustomerQuery(
 
   // 4. Live Metal Rates Grounding
   let liveRatesSnippet: RagQueryResult['liveRatesSnippet'] | undefined;
-  if (asksRates) {
+  if (asksRates && !policy) {
     if (options?.liveRatesOverride) {
       const g24 = options.liveRatesOverride.gold24k;
       const s999 = options.liveRatesOverride.silver999;
@@ -632,6 +711,12 @@ export async function answerCustomerQuery(
     confidence = Math.max(confidence, 0.92);
   }
 
+  if (policy) {
+    if (intent === 'general_kb') intent = policy.intent;
+    parts.push(policy.answer);
+    confidence = Math.max(confidence, 0.86);
+  }
+
   if (liveRatesSnippet) {
     intent = 'live_rates';
     parts.push(
@@ -646,7 +731,7 @@ export async function answerCustomerQuery(
     confidence = Math.max(confidence, 0.9);
   }
 
-  if (scoredChunks.length > 0 && (!asksHoursOrAddress || scoredChunks[0].score > 0.3)) {
+  if (!policy && scoredChunks.length > 0 && (!asksHoursOrAddress || scoredChunks[0].score > 0.3)) {
     if (intent === 'general_kb') intent = 'knowledge_base';
     const top = scoredChunks[0];
     parts.push(`From ${top.title} (${top.heading}):\n${top.content}`);
@@ -660,7 +745,10 @@ export async function answerCustomerQuery(
     const summaryList = matchedProducts
       .map((p) => `• ${p.name} (${p.id}) — ${p.purity} ${p.metal}, approx. ${p.weight}`)
       .join('\n');
-    parts.push(`Matching pieces currently in our catalogue:\n${summaryList}`);
+    parts.push(`Matching pieces from the showroom catalogue:\n${summaryList}`);
+    if (policy?.intent !== 'availability') {
+      parts.push(`Availability for a specific piece and size is confirmed by the showroom - call or WhatsApp ${SHOWROOM_CONTACT}.`);
+    }
     confidence = Math.max(confidence, 0.78);
   }
 
