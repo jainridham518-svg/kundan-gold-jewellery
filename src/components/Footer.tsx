@@ -15,7 +15,7 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, onOpenBookVisit }) =
   const generalWhatsApp = getWhatsAppUrl('Hello Kundan Gold, I would like to enquire about your jewellery and rates.');
 
   return (
-    <footer className="bg-[#181412] text-[#FAF8F4] pt-14 pb-24 lg:pb-12 border-t border-[#2E2723]">
+    <footer className="bg-[#181412] text-[#FAF8F4] pt-14 pb-32 lg:pb-12 border-t border-[#2E2723]">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-10 pb-12 border-b border-[#2E2723]">
           <div className="lg:col-span-4 space-y-4">

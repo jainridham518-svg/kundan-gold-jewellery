@@ -475,6 +475,8 @@ export async function answerCustomerQuery(
   const qTokens = tokenizeAndExpand(question);
 
   // 1. Live Intent Detection
+  const asksAssistantIdentity = /\b(who are you|are you a bot|are you human|real person|are you ai|chatbot)\b/i.test(question);
+  const asksBranchConfusion = /\b(canara bank|joshi baug|joshibaug)\b/i.test(question);
   const asksRates = /\b(rate|rates|price|bhav|today|gold rate|silver rate|24k|22k|18k|999|925|gram|10g)\b/i.test(question) ||
     qTokens.some((t) => ['rate', 'bhav'].includes(t));
   const asksHoursOrAddress = /\b(open|close|closed|monday|tuesday|sunday|timing|timings|hours|address|location|where|kalyan|sai chowk|phone|whatsapp|contact|instagram)\b/i.test(question);
@@ -601,6 +603,22 @@ export async function answerCustomerQuery(
   const parts: string[] = [];
   let intent = 'general_kb';
   let confidence = scoredChunks[0]?.score || 0;
+
+  if (asksAssistantIdentity) {
+    intent = 'assistant_identity';
+    parts.push(
+      `I am Kundan Gold's AI assistant, not a showroom employee or jeweller. I can help you explore the website, check the rate information shown here, or submit a visit or custom-jewellery enquiry, and I will let you know whenever something needs confirmation from the showroom.`
+    );
+    confidence = Math.max(confidence, 0.95);
+  }
+
+  if (asksBranchConfusion) {
+    intent = 'branch_clarification';
+    parts.push(
+      `The Kundan Gold website is configured for the Sai Chowk, Kalyan West showroom (${BUSINESS_INFO.address.full}). There is a separate public listing named Kundan Jewellers near Canara Bank in Joshi Baug, which is not treated as the same shop here. Which location are you trying to reach?`
+    );
+    confidence = Math.max(confidence, 0.95);
+  }
 
   if (asksHoursOrAddress) {
     intent = 'store_info';

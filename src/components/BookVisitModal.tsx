@@ -24,7 +24,7 @@ export const BookVisitModal: React.FC<BookVisitModalProps> = ({
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [date, setDate] = useState(defaultDate);
-  const [timeSlot, setTimeSlot] = useState('11:30 AM – 12:00 PM (Morning Slot)');
+  const [timeSlot, setTimeSlot] = useState('11:30–12:00 PM · Morning');
   const [interest, setInterest] = useState(
     selectedProduct ? `${selectedProduct.name} (${selectedProduct.id})` : 'General Jewellery Consultation'
   );
@@ -161,7 +161,7 @@ export const BookVisitModal: React.FC<BookVisitModalProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  const msg = `Namaste Kundan Gold!\n\nI have scheduled a showroom visit.\n*Booking ID:* ${confirmedBooking.id}\n*Name:* ${confirmedBooking.customerName}\n*Phone:* ${confirmedBooking.customerPhone}\n*Date:* ${confirmedBooking.date}\n*Time Slot:* ${confirmedBooking.timeSlot}\n*Interest:* ${confirmedBooking.interest}`;
+                  const msg = `Namaste Kundan Gold!\n\nI have submitted a showroom visit request.\n*Booking ID:* ${confirmedBooking.id}\n*Name:* ${confirmedBooking.customerName}\n*Phone:* ${confirmedBooking.customerPhone}\n*Date:* ${confirmedBooking.date}\n*Time Slot:* ${confirmedBooking.timeSlot}\n*Interest:* ${confirmedBooking.interest}`;
                   openWhatsApp(BUSINESS_INFO.whatsappNumber, msg);
                 }}
                 className="w-full flex items-center justify-center gap-2 bg-[#7D1922] hover:bg-[#5E1118] text-[#FAF8F4] py-2.5 rounded-md text-xs font-semibold cursor-pointer"
@@ -227,12 +227,12 @@ export const BookVisitModal: React.FC<BookVisitModalProps> = ({
                     onChange={(e) => setTimeSlot(e.target.value)}
                     className="w-full px-3 py-2 text-xs bg-[#FAF8F4] border border-[#D4C8B4] rounded-md"
                   >
-                    <option>10:30 AM – 11:00 AM (Morning Slot)</option>
-                    <option>11:30 AM – 12:00 PM (Morning Slot)</option>
-                    <option>12:30 PM – 1:00 PM (Afternoon Slot)</option>
-                    <option>4:00 PM – 4:30 PM (Evening Slot)</option>
-                    <option>5:30 PM – 6:00 PM (Evening Slot)</option>
-                    <option>7:00 PM – 7:30 PM (Evening Slot)</option>
+                    <option>10:30–11:00 AM · Morning</option>
+                    <option>11:30–12:00 PM · Morning</option>
+                    <option>12:30–1:00 PM · Afternoon</option>
+                    <option>4:00–4:30 PM · Evening</option>
+                    <option>5:30–6:00 PM · Evening</option>
+                    <option>7:00–7:30 PM · Evening</option>
                   </select>
                 </div>
               </div>

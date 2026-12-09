@@ -139,7 +139,7 @@ export const ConciergeChatWidget: React.FC<ConciergeChatWidgetProps> = ({
                 <BrandMonogramSVG className="w-6 h-6" goldColor="#D4AF61" accentColor="#FAF8F4" />
               </div>
               <div>
-                <div className="font-heading text-base font-semibold leading-none">Kundan Gold Desk</div>
+                <div className="font-heading text-base font-semibold leading-none text-[#FAF8F4]">Kundan Gold Desk</div>
                 <div className="text-[10px] text-[#D4C8B4] mt-0.5">
                   On-server Knowledge &amp; Catalogue Assistant
                 </div>

@@ -353,7 +353,7 @@ apiRouter.post('/bookings', enforcePublicOrigin, (req: Request, res: Response) =
 
   return res.status(201).json({
     success: true,
-    message: 'Visit booking successfully confirmed and scheduled.',
+    message: 'Visit request submitted. The showroom will confirm the slot.',
     booking: { id, customerName, customerPhone, date, timeSlot, interest, status: 'pending', createdAt: now },
   });
 });
