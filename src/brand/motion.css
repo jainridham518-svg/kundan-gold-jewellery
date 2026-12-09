@@ -1,0 +1,114 @@
+/* ==========================================================================
+   KUNDAN GOLD — MOTION
+   Signature gold-chain infinity loader and product-image shimmer.
+   Both respect prefers-reduced-motion.
+   ========================================================================== */
+
+.kg-chain {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  vertical-align: middle;
+}
+
+.kg-chain__svg {
+  flex: none;
+  overflow: visible;
+}
+
+.kg-chain__base {
+  fill: none;
+  stroke: var(--kg-gold);
+  stroke-opacity: 0.22;
+  stroke-linecap: round;
+}
+
+.kg-chain__links {
+  fill: none;
+  stroke: var(--kg-gold);
+  stroke-opacity: 0.9;
+  stroke-linecap: round;
+}
+
+.kg-chain__sweep {
+  fill: none;
+  stroke: var(--kg-gold-light);
+  stroke-opacity: 0.95;
+  stroke-linecap: round;
+  animation: kg-chain-travel 3.2s linear infinite;
+}
+
+.kg-chain__clasp {
+  fill: var(--kg-gold);
+  opacity: 0.8;
+}
+
+.kg-chain--dark .kg-chain__base {
+  stroke: var(--kg-gold-light);
+  stroke-opacity: 0.25;
+}
+
+.kg-chain--dark .kg-chain__links {
+  stroke: var(--kg-gold-light);
+  stroke-opacity: 0.92;
+}
+
+.kg-chain--dark .kg-chain__sweep {
+  stroke: var(--kg-ivory);
+  stroke-opacity: 0.85;
+}
+
+.kg-chain--dark .kg-chain__clasp {
+  fill: var(--kg-gold-light);
+}
+
+.kg-chain__label {
+  color: inherit;
+}
+
+@keyframes kg-chain-travel {
+  from {
+    stroke-dashoffset: 100;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* Product image loading skeleton — lighter than the full chain loader */
+.kg-image-skeleton {
+  position: absolute;
+  inset: 0;
+  background-color: var(--kg-linen);
+  background-image: linear-gradient(
+    100deg,
+    rgba(243, 239, 230, 0) 32%,
+    rgba(212, 175, 97, 0.18) 46%,
+    rgba(243, 239, 230, 0) 60%
+  );
+  background-size: 240% 100%;
+  animation: kg-image-shimmer 1.8s ease-in-out infinite;
+}
+
+@keyframes kg-image-shimmer {
+  from {
+    background-position: 150% 0;
+  }
+  to {
+    background-position: -50% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kg-chain__sweep {
+    animation: none;
+    stroke-dasharray: none;
+    stroke-opacity: 0.5;
+  }
+
+  .kg-image-skeleton {
+    animation: none;
+    background-image: none;
+    background-color: var(--kg-linen);
+  }
+}

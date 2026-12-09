@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { MessageCircle, Check, ShieldCheck, CheckCircle2 } from 'lucide-react';
 import { getCustomJewelleryWhatsAppUrl, BUSINESS_INFO } from '../data/businessInfo.ts';
 import { apiUrl } from '../lib/api.ts';
+import { BrandLoader } from './BrandLoader.tsx';
 
 export const CustomJewellerySection: React.FC = () => {
   const [customerName, setCustomerName] = useState('');
@@ -27,6 +28,9 @@ export const CustomJewellerySection: React.FC = () => {
     }
 
     setSubmitting(true);
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 20000);
+
     try {
       const res = await fetch(apiUrl('/api/custom-inquiries'), {
         method: 'POST',
@@ -39,6 +43,7 @@ export const CustomJewellerySection: React.FC = () => {
           approxWeightGrams: approxWeight ? Number(approxWeight) : undefined,
           description: description.trim(),
         }),
+        signal: controller.signal,
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Could not submit inquiry');
@@ -46,8 +51,13 @@ export const CustomJewellerySection: React.FC = () => {
       setDescription('');
       setApproxWeight('');
     } catch (err: any) {
-      setErrorMsg(err.message || 'Submission failed.');
+      setErrorMsg(
+        controller.signal.aborted
+          ? 'The request did not go through in time. Please try again or call the showroom.'
+          : err.message || 'Submission failed.'
+      );
     } finally {
+      window.clearTimeout(timeout);
       setSubmitting(false);
     }
   };
@@ -109,10 +119,11 @@ export const CustomJewellerySection: React.FC = () => {
               <div className="p-4 bg-[#FFFFFF] border border-[#E5DDD0] rounded-md space-y-3">
                 <div className="flex items-center gap-2 text-[#166534] text-sm font-semibold">
                   <CheckCircle2 className="w-5 h-5" />
-                  <span>Custom Inquiry Logged ({submittedId})</span>
+                  <span>Custom enquiry saved ({submittedId})</span>
                 </div>
-                <p className="text-xs text-[#44403C]">
-                  Our jewellers have received your specification and will contact you shortly.
+                <p className="text-xs text-[#44403C] leading-relaxed">
+                  Your request is recorded with the showroom. The jeweller will confirm whether
+                  the design can be made and will share the quote. Keep this reference.
                 </p>
                 <div className="flex gap-2">
                   <a
@@ -217,9 +228,16 @@ export const CustomJewellerySection: React.FC = () => {
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="bg-[#7D1922] hover:bg-[#5E1118] text-[#FAF8F4] py-2.5 px-3 rounded-md font-semibold text-xs cursor-pointer transition-colors"
+                    className="inline-flex items-center justify-center gap-2 bg-[#7D1922] hover:bg-[#5E1118] disabled:bg-[#7D1922]/70 text-[#FAF8F4] py-2.5 px-3 rounded-md font-semibold text-xs cursor-pointer disabled:cursor-wait transition-colors"
                   >
-                    {submitting ? 'Submitting...' : 'Submit Design Request'}
+                    {submitting ? (
+                      <>
+                        <BrandLoader size="xs" tone="dark" />
+                        <span>Submitting your request…</span>
+                      </>
+                    ) : (
+                      <span>Submit Design Request</span>
+                    )}
                   </button>
                   <a
                     href={getCustomJewelleryWhatsAppUrl(description)}

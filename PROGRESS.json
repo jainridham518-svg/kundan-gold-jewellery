@@ -75,6 +75,15 @@
       "status": "IN_PROGRESS",
       "notes": "Railway CLI 5.77.2 installed globally. Dockerfile now builds both bundles (build:all) and .dockerignore excludes dist-admin, data/hf-cache, data/uploads and env files. Awaiting user approval of the Railway device-login code, then: 2 services (storefront+api with volume at /app/data, isolated admin with API_UPSTREAM_URL), fresh SESSION_SECRET + owner/staff passwords, live smoke tests."
     }
+    ,
+    {
+      "id": 8,
+      "title": "UI Polish: Chain Loader, Honest Action States, Image States, Docs",
+      "status": "COMPLETED",
+      "notes": "Added BrandLoader (gold-chain infinity, reduced-motion safe) and used it in the rates refresh, concierge wait, booking submit and custom-enquiry submit. Rates widget now explains the exact estimate formula and separates loading from unavailable. Product images have loading, loaded, missing and failed states. Booking success copy now says request submitted, not appointment scheduled; modal hooks-order bug fixed, Escape and focus handled. CSP allows only the OpenStreetMap showroom frame. README rewritten without the stale Gemini AI Studio text. Verified in this run: npm run lint PASSED, npm run build:all PASSED, npm run build:server PASSED, npm run test:pentest 29/29 PASSED against a dual-mode production server, browser check at 1440x900 and 390x844 with no horizontal overflow (scrollWidth 384 = clientWidth 384).",
+      "tests_passed": 29,
+      "tests_failed": 0
+    }
   ],
   "blockers": [
     "Railway CLI not yet authenticated: `railway login --browserless` is waiting for approval of code LBRQ-BTDQ at https://railway.com/activate. A Railway plan that allows a persistent volume is also required."

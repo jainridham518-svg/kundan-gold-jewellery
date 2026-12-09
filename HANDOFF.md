@@ -69,6 +69,23 @@ Required/important environment variables (already wired in the blueprint):
 
 Live: `https://kundan-gold.onrender.com` (storefront + API) and `https://kundan-gold-admin.onrender.com` (private ERP).
 
+## UI pass — 9 December 2026
+
+Commit base: `0e534d5` on `main`.
+
+Added:
+
+- `src/components/BrandLoader.tsx` + `src/brand/motion.css`: an inline-SVG gold-chain infinity loader with a travelling highlight, a small diamond clasp, `role="status"` labels, and a static state under `prefers-reduced-motion`.
+- Rates widget: the generic spinning `RefreshCw` is replaced by the chain loader while refreshing. Initial load and a failed load now have distinct text, and a "How this estimate works" disclosure states the exact formula (per-gram rate for the selected purity × grams), with making charges and GST marked as extra.
+- Concierge: chain loader with "Checking the showroom information…" and a 20-second abort, so the wait state always clears.
+- Booking dialog: visit request wording (request ≠ confirmed appointment), chain loader on submit, 20-second abort, Escape to close, focus on open, and a clean state on reopen. The unused `BookVisitModal` hooks-after-early-return issue is fixed.
+- Custom enquiry: chain loader on submit, 20-second abort, and truthful success copy (request recorded; the jeweller confirms feasibility and quote).
+- Product images: four states — loading shimmer, loaded, missing photograph, and failed image. No nested interactive element inside the product-card button.
+- Mobile action bar: `env(safe-area-inset-bottom)` padding.
+- CSP: `frame-src https://www.openstreetmap.org` so the configured showroom map frame is allowed (it was blocked by `frame-src 'none'`). `frame-ancestors 'none'` is unchanged.
+
+Removed: stale Gemini AI Studio text from `README.md`; the README now describes the real stack, scripts, security model, Render topology and the ephemeral-storage risk.
+
 ## Remaining Tasks
 
 1. **Persistent storage (paid Render disk, ~$7/month)**: the free plan's SQLite is ephemeral — products, orders, rate overrides and audit history reset on every deploy or restart. Mount the disk at `/app/data`, set `DATA_DIR_PERSISTENT=true`, and optionally `REQUIRE_PERSISTENT_DATA=true` to make the server refuse to boot without it. Until then, reconcile orders against WhatsApp/store records.

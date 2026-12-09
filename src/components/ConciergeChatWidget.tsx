@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { MessageSquare, X, Send, ChevronDown, ChevronUp, ExternalLink } from 'lucide-react';
 import { apiUrl, mediaUrl } from '../lib/api.ts';
 import { BrandMonogramSVG } from '../brand/BrandLogo.tsx';
+import { BrandLoader } from './BrandLoader.tsx';
 import { BUSINESS_INFO, getWhatsAppUrl } from '../data/businessInfo.ts';
 import { Product } from '../types.ts';
 
@@ -72,11 +73,15 @@ export const ConciergeChatWidget: React.FC<ConciergeChatWidgetProps> = ({
     setInput('');
     setLoading(true);
 
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 20000);
+
     try {
       const res = await fetch(apiUrl('/api/chat'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ question: q }),
+        signal: controller.signal,
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Unable to answer right now.');
@@ -92,15 +97,19 @@ export const ConciergeChatWidget: React.FC<ConciergeChatWidgetProps> = ({
       };
       setMessages((prev) => [...prev, botMsg]);
     } catch (err: any) {
+      const message = controller.signal.aborted
+        ? 'The showroom assistant did not reply in time.'
+        : err.message || 'Could not reach the showroom assistant.';
       setMessages((prev) => [
         ...prev,
         {
           id: `err-${Date.now()}`,
           sender: 'assistant',
-          text: `${err.message || 'Could not reach the showroom assistant.'} You can call ${BUSINESS_INFO.displayPhone} directly.`,
+          text: `${message} You can call ${BUSINESS_INFO.displayPhone} directly.`,
         },
       ]);
     } finally {
+      window.clearTimeout(timeout);
       setLoading(false);
     }
   };
@@ -221,8 +230,8 @@ export const ConciergeChatWidget: React.FC<ConciergeChatWidgetProps> = ({
             ))}
 
             {loading && (
-              <div className="text-xs text-[#6B635B] bg-[#FFFFFF] border border-[#E5DDD0] rounded-md px-3 py-2 inline-block">
-                Searching showroom catalogue &amp; policies...
+              <div className="text-xs text-[#44403C] bg-[#FFFFFF] border border-[#E5DDD0] rounded-md px-3 py-2 inline-block">
+                <BrandLoader size="xs" label="Checking the showroom information…" />
               </div>
             )}
           </div>

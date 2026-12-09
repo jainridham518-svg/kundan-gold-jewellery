@@ -14,7 +14,8 @@ export const BottomActionBar: React.FC<BottomActionBarProps> = ({ onOpenBookVisi
   return (
     <aside
       aria-label="Quick contact toolbar"
-      className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#FFFFFF] border-t border-[#E5DDD0] py-1.5 px-2"
+      className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#FFFFFF] border-t border-[#E5DDD0] pt-1.5 px-2"
+      style={{ paddingBottom: 'calc(0.375rem + env(safe-area-inset-bottom, 0px))' }}
     >
       <div className="max-w-md mx-auto grid grid-cols-5 gap-1 text-center text-[10px] font-semibold text-[#1C1917]">
         <button

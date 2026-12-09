@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { X, MessageCircle, CheckCircle2, Calendar, MapPin, Clock } from 'lucide-react';
 import { BUSINESS_INFO, openWhatsApp } from '../data/businessInfo.ts';
 import { Product } from '../types.ts';
 import { apiUrl } from '../lib/api.ts';
+import { BrandLoader } from './BrandLoader.tsx';
 
 interface BookVisitModalProps {
   isOpen: boolean;
@@ -15,8 +16,6 @@ export const BookVisitModal: React.FC<BookVisitModalProps> = ({
   onClose,
   selectedProduct,
 }) => {
-  if (!isOpen) return null;
-
   const tomorrow = new Date();
   tomorrow.setDate(tomorrow.getDate() + 1);
   if (tomorrow.getDay() === 1) tomorrow.setDate(tomorrow.getDate() + 1);
@@ -33,6 +32,24 @@ export const BookVisitModal: React.FC<BookVisitModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [validationError, setValidationError] = useState('');
   const [confirmedBooking, setConfirmedBooking] = useState<any>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+
+  // Fresh dialog on every open; keep the last reference out of a later visit.
+  useEffect(() => {
+    if (!isOpen) {
+      setConfirmedBooking(null);
+      setValidationError('');
+      return;
+    }
+    closeButtonRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
+  if (!isOpen) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -51,6 +68,8 @@ export const BookVisitModal: React.FC<BookVisitModalProps> = ({
 
     setValidationError('');
     setLoading(true);
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 20000);
 
     try {
       const res = await fetch(apiUrl('/api/bookings'), {
@@ -64,13 +83,19 @@ export const BookVisitModal: React.FC<BookVisitModalProps> = ({
           interest: interest.trim(),
           notes: notes.trim() || undefined,
         }),
+        signal: controller.signal,
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to register visit booking');
       setConfirmedBooking(data.booking);
     } catch (err: any) {
-      setValidationError(err.message || 'Error occurred while scheduling visit.');
+      setValidationError(
+        controller.signal.aborted
+          ? 'The request did not go through in time. Please try again or call the showroom.'
+          : err.message || 'Error occurred while scheduling visit.'
+      );
     } finally {
+      window.clearTimeout(timeout);
       setLoading(false);
     }
   };
@@ -95,6 +120,7 @@ export const BookVisitModal: React.FC<BookVisitModalProps> = ({
             </h2>
           </div>
           <button
+            ref={closeButtonRef}
             type="button"
             onClick={onClose}
             aria-label="Close booking dialog"
@@ -109,11 +135,15 @@ export const BookVisitModal: React.FC<BookVisitModalProps> = ({
             <div className="space-y-4">
               <div className="flex items-center gap-2 text-[#166534] font-semibold text-sm">
                 <CheckCircle2 className="w-5 h-5" />
-                <span>Showroom Appointment Scheduled</span>
+                <span>Visit request submitted</span>
               </div>
+              <p className="text-xs text-[#44403C] leading-relaxed">
+                This is a request, not a confirmed appointment. The showroom will confirm your
+                slot. Keep this reference for the visit.
+              </p>
               <div className="p-4 bg-[#FAF8F4] border border-[#E5DDD0] rounded-md text-xs space-y-1.5 text-[#44403C]">
-                <div>Booking ID: <strong className="font-mono text-[#1C1917]">{confirmedBooking.id}</strong></div>
-                <div>Date &amp; Slot: <strong>{confirmedBooking.date} &middot; {confirmedBooking.timeSlot}</strong></div>
+                <div>Reference: <strong className="font-mono text-[#1C1917]">{confirmedBooking.id}</strong></div>
+                <div>Requested slot: <strong>{confirmedBooking.date} &middot; {confirmedBooking.timeSlot}</strong></div>
                 <div>Interest: <strong>{confirmedBooking.interest}</strong></div>
               </div>
               <button
@@ -223,9 +253,16 @@ export const BookVisitModal: React.FC<BookVisitModalProps> = ({
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full bg-[#7D1922] hover:bg-[#5E1118] text-[#FAF8F4] py-2.5 rounded-md text-xs font-semibold cursor-pointer transition-colors"
+                className="w-full inline-flex items-center justify-center gap-2 bg-[#7D1922] hover:bg-[#5E1118] disabled:bg-[#7D1922]/70 text-[#FAF8F4] py-2.5 rounded-md text-xs font-semibold cursor-pointer disabled:cursor-wait transition-colors"
               >
-                {loading ? 'Scheduling...' : 'Confirm Showroom Appointment'}
+                {loading ? (
+                  <>
+                    <BrandLoader size="xs" tone="dark" />
+                    <span>Submitting your visit request…</span>
+                  </>
+                ) : (
+                  <span>Send Visit Request</span>
+                )}
               </button>
             </form>
           )}

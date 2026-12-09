@@ -3,6 +3,7 @@ import { Calculator, Clock, MessageCircle, RefreshCw } from 'lucide-react';
 import { formatINR } from '../data/ratesData.ts';
 import { getWhatsAppUrl } from '../data/businessInfo.ts';
 import { apiUrl } from '../lib/api.ts';
+import { BrandLoader } from './BrandLoader.tsx';
 
 interface ApiRatesPayload {
   source: string;
@@ -96,7 +97,13 @@ export const TodayRatesWidget: React.FC = () => {
           </h2>
           <p className="text-xs text-[#6B635B] mt-1 flex items-center gap-1.5">
             <Clock className="w-3.5 h-3.5 text-[#865F14]" />
-            <span>{ratesInfo ? `${ratesInfo.source} · ${ratesInfo.lastUpdatedIST}` : 'Loading showroom board...'}</span>
+            <span>
+              {ratesInfo
+                ? `${ratesInfo.source} · ${ratesInfo.lastUpdatedIST}`
+                : isLoading
+                  ? 'Loading showroom rates…'
+                  : 'Live rate unavailable — confirm today’s rate on WhatsApp'}
+            </span>
           </p>
         </div>
 
@@ -105,10 +112,11 @@ export const TodayRatesWidget: React.FC = () => {
             type="button"
             onClick={fetchRates}
             disabled={isLoading}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md text-xs font-semibold border border-[#D4C8B4] bg-[#FFFFFF] hover:bg-[#F3EFE6] text-[#1C1917] cursor-pointer transition-colors"
+            aria-label={isLoading ? 'Rates are refreshing' : 'Refresh today’s rates'}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md text-xs font-semibold border border-[#D4C8B4] bg-[#FFFFFF] hover:bg-[#F3EFE6] text-[#1C1917] disabled:text-[#6B635B] cursor-pointer disabled:cursor-wait transition-colors"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-            <span>Refresh</span>
+            {isLoading ? <BrandLoader size="xs" /> : <RefreshCw className="w-3.5 h-3.5" />}
+            <span>{isLoading ? 'Refreshing' : 'Refresh'}</span>
           </button>
           <a
             href={getWhatsAppUrl("Hello Kundan Gold, please share today's confirmed gold/silver rate and making charges.")}
@@ -125,6 +133,17 @@ export const TodayRatesWidget: React.FC = () => {
       <div className="grid grid-cols-1 lg:grid-cols-12">
         {/* Rates Table */}
         <div className="lg:col-span-7 divide-y divide-[#E5DDD0] border-b lg:border-b-0 lg:border-r border-[#E5DDD0]">
+          {isLoading && !ratesInfo && (
+            <div className="px-6 py-4 text-[#44403C]">
+              <BrandLoader size="sm" label="Loading showroom rates…" />
+            </div>
+          )}
+          {!isLoading && !ratesInfo && (
+            <div className="px-6 py-4 text-xs text-[#6B635B]">
+              Today’s live rate is not available right now. We will not show an old figure —
+              use Confirm Rate to get the current showroom rate.
+            </div>
+          )}
           {rateRows.map((row) => (
             <div key={row.label} className="px-6 py-4 flex items-center justify-between gap-4">
               <div>
@@ -196,18 +215,32 @@ export const TodayRatesWidget: React.FC = () => {
             <div className="p-4 bg-[#FFFFFF] border border-[#E5DDD0] rounded-md flex items-center justify-between">
               <div>
                 <div className="text-[11px] text-[#6B635B] uppercase tracking-wider font-semibold">
-                  Estimated Metal Base
+                  Approximate Metal Value
                 </div>
-                <div className="text-xs text-[#6B635B] mt-0.5">Excludes making charges &amp; 3% GST</div>
+                <div className="text-xs text-[#6B635B] mt-0.5">Metal value only — making charges &amp; 3% GST are extra</div>
               </div>
               <div className="text-xl font-bold text-[#7D1922] tabular-nums">
                 {estimatedMetalValue !== null ? formatINR(Math.round(estimatedMetalValue)) : '—'}
               </div>
             </div>
+
+            <details className="text-[11px] text-[#6B635B] leading-relaxed">
+              <summary className="cursor-pointer font-semibold text-[#865F14]">
+                How this estimate works
+              </summary>
+              <p className="mt-1.5">
+                Rate per gram for the selected purity × weight in grams = approximate metal
+                value{selectedRate !== null && parsedGrams > 0
+                  ? ` (${formatINR(selectedRate)} × ${parsedGrams} g)`
+                  : ''}
+                . Making charges, stone cost and GST are added in the showroom bill. This is
+                not a quotation.
+              </p>
+            </details>
           </div>
 
           <p className="text-[11px] text-[#6B635B] leading-relaxed border-t border-[#E5DDD0] pt-3">
-            Indicative showroom reference only. Final invoice reflects exact net weight, agreed making charges, and 3% GST at the time of billing.
+            Indicative showroom reference only. The final invoice reflects exact net weight, agreed making charges and 3% GST at the time of billing.
           </p>
         </div>
       </div>
