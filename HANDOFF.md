@@ -78,7 +78,7 @@ Added:
 - `src/components/BrandLoader.tsx` + `src/brand/motion.css`: an inline-SVG gold-chain infinity loader with a travelling highlight, a small diamond clasp, `role="status"` labels, and a static state under `prefers-reduced-motion`.
 - Rates widget: the generic spinning `RefreshCw` is replaced by the chain loader while refreshing. Initial load and a failed load now have distinct text, and a "How this estimate works" disclosure states the exact formula (per-gram rate for the selected purity × grams), with making charges and GST marked as extra.
 - Concierge: chain loader with "Checking the showroom information…" and a 20-second abort, so the wait state always clears.
-- Booking dialog: visit request wording (request ≠ confirmed appointment), chain loader on submit, 20-second abort, Escape to close, focus on open, and a clean state on reopen. The unused `BookVisitModal` hooks-after-early-return issue is fixed.
+- Booking dialog: visit request wording (request ≠ confirmed appointment), chain loader on submit, 20-second abort, Escape to close, focus on open (open only, never on a parent re-render), focus returned to the trigger on close, and a clean state on reopen. The unused `BookVisitModal` hooks-after-early-return issue is fixed.
 - Custom enquiry: chain loader on submit, 20-second abort, and truthful success copy (request recorded; the jeweller confirms feasibility and quote).
 - Product images: four states — loading shimmer, loaded, missing photograph, and failed image. No nested interactive element inside the product-card button.
 - Mobile action bar: `env(safe-area-inset-bottom)` padding.

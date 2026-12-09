@@ -33,21 +33,33 @@ export const BookVisitModal: React.FC<BookVisitModalProps> = ({
   const [validationError, setValidationError] = useState('');
   const [confirmedBooking, setConfirmedBooking] = useState<any>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const triggerRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
 
-  // Fresh dialog on every open; keep the last reference out of a later visit.
+  // Keep the latest close handler without making it a focus dependency.
   useEffect(() => {
-    if (!isOpen) {
-      setConfirmedBooking(null);
-      setValidationError('');
-      return;
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  // Focus moves in only when the dialog opens, and back to the trigger on close.
+  // A parent re-render must never pull focus out of the form.
+  useEffect(() => {
+    if (isOpen) {
+      triggerRef.current = document.activeElement as HTMLElement | null;
+      closeButtonRef.current?.focus();
+      const onKeyDown = (event: KeyboardEvent) => {
+        if (event.key === 'Escape') onCloseRef.current();
+      };
+      window.addEventListener('keydown', onKeyDown);
+      return () => window.removeEventListener('keydown', onKeyDown);
     }
-    closeButtonRef.current?.focus();
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, onClose]);
+
+    setConfirmedBooking(null);
+    setValidationError('');
+    const trigger = triggerRef.current;
+    triggerRef.current = null;
+    trigger?.focus?.();
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
